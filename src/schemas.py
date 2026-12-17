@@ -56,4 +56,6 @@ class AskResponse(BaseModel):
     # "history" (older turns summarized), "context" (transcript reduced to relevant
     # passages), "truncated" (context cut as a last resort). Empty when nothing was needed.
     compressed: list[Literal["history", "context", "truncated"]] = Field(default_factory=list)
+    # Pass to GET /evaluations/{ask_id} for live RAGAS scores; None when evaluation is off.
+    ask_id: Optional[str] = None
     

@@ -36,6 +36,7 @@ class PreparedAsk:
     mode: str
     search_query: str | None = None
     compressed: list[str] = field(default_factory=list)
+    contexts: list[str] = field(default_factory=list)  # what the model sees, for evaluation
 
 
 def _ts(seconds: float):
@@ -72,9 +73,8 @@ def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | No
     if settings.enable_rag and job.segments:
         search_query = _standalone_question(question, messages, llm) if messages else question
         docs = indexes.get_or_build(job).similarity_search(search_query, k=settings.retriever_top_k)
-        context = "\n\n".join(
-            f"[{_ts(d.metadata['start'])}-{_ts(d.metadata['end'])}] {d.page_content}" for d in docs
-        )
+        chunks = [f"[{_ts(d.metadata['start'])}-{_ts(d.metadata['end'])}] {d.page_content}" for d in docs]
+        context = "\n\n".join(chunks)
         citations = [
             Citation(start=d.metadata["start"], end=d.metadata["end"], text=d.page_content[:160])
             for d in docs
@@ -82,6 +82,7 @@ def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | No
         mode = "rag"
     else:
         context = job.text
+        chunks = [context]
         citations = []
         mode = "stuffed"
 
@@ -96,6 +97,7 @@ def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | No
         room = budget - fixed - estimate_messages(messages)
         context, steps = compress_context(context, search_query or question, llm, settings, max(room, 500))
         compressed += steps
+        chunks = [context]
 
     prompt = ChatPromptTemplate.from_messages([
         ("system", _SYS),
@@ -106,4 +108,5 @@ def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | No
         chain=prompt | llm,
         inputs={"context": context, "q": question, "history": messages},
         citations=citations, mode=mode, search_query=search_query, compressed=compressed,
+        contexts=chunks,
     )

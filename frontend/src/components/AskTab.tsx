@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ask, askStream, messageOf } from "../api";
 import { ts } from "../utils";
 import Markdownish from "./Markdownish";
-import type { Citation, HistoryTurn, SeekFn, TranscriptResponse } from "../types";
+import EvalPanel from "./EvalPanel";
+import type { Citation, CompressionStep, HistoryTurn, SeekFn, TranscriptResponse } from "../types";
 
 interface Message {
   role: "user" | "assistant";
@@ -12,10 +13,19 @@ interface Message {
   citations?: Citation[];
   mode?: "rag" | "stuffed";
   searchQuery?: string | null;
+  compressed?: CompressionStep[];
+  askId?: string | null;
 }
 
-// The server keeps no chat state; it trims to its own max_history_turns, this just bounds the payload.
-const MAX_HISTORY = 12;
+// The server keeps no chat state and compresses long histories to fit the model;
+// this only bounds the request size.
+const MAX_HISTORY = 50;
+
+const COMPRESSION_NOTES: Record<CompressionStep, string> = {
+  history: "Earlier conversation was summarized to fit the model's context window.",
+  context: "The transcript was condensed to the passages relevant to this question.",
+  truncated: "Some context was cut to fit the model's context window.",
+};
 
 /** Completed turns as the API expects them: [{role, content}], oldest first. */
 function toHistory(messages: Message[]): HistoryTurn[] {
@@ -41,6 +51,7 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
   const [question, setQuestion] = useState("");
   const [stream, setStream] = useState(true);
   const [k, setK] = useState(4);
+  const [autoEval, setAutoEval] = useState(true);
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -62,8 +73,12 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
     try {
       if (stream) {
         abort.current = new AbortController();
-        await askStream(job.job_id, q, k, history, (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })), abort.current.signal);
-        patchLast((msg) => ({ ...msg, pending: false }));
+        const meta = await askStream(
+          job.job_id, q, k, history,
+          (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })),
+          abort.current.signal
+        );
+        patchLast((msg) => ({ ...msg, pending: false, compressed: meta.compressed, askId: meta.askId }));
       } else {
         const r = await ask(job.job_id, q, k, history);
         patchLast((): Message => ({
@@ -72,6 +87,8 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
           citations: r.citations,
           mode: r.mode,
           searchQuery: r.search_query && r.search_query !== q ? r.search_query : null,
+          compressed: r.compressed,
+          askId: r.ask_id,
         }));
       }
     } catch (e) {
@@ -100,6 +117,10 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
             onChange={(e) => setK(Number(e.target.value) || 1)}
             className="w-16 rounded-md border border-slate-300 px-2 py-1"
           />
+        </label>
+        <label className="inline-flex cursor-pointer items-center gap-2" title="Score each answer live with RAGAS (extra Bedrock calls per answer)">
+          <input type="checkbox" checked={autoEval} onChange={(e) => setAutoEval(e.target.checked)} className="accent-indigo-600" />
+          Evaluate answers
         </label>
         {stream && <span className="text-xs text-slate-400">Turn off streaming to see source citations.</span>}
         {messages.length > 0 && (
@@ -165,6 +186,13 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
                   </ul>
                 </div>
               )}
+              {m.compressed && m.compressed.length > 0 && (
+                <ul className="mt-2 space-y-0.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  {m.compressed.map((c) => (
+                    <li key={c}>{COMPRESSION_NOTES[c] ?? c}</li>
+                  ))}
+                </ul>
+              )}
               {m.searchQuery && (
                 <p className="mt-2 text-xs text-slate-500">
                   Searched for: <span className="italic">“{m.searchQuery}”</span>
@@ -175,6 +203,7 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
                   {m.mode === "rag" ? "Retrieved context" : "Full transcript"}
                 </p>
               )}
+              {m.askId && !m.pending && <EvalPanel key={m.askId} askId={m.askId} autoStart={autoEval} />}
             </div>
           )
         )}

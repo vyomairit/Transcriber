@@ -6,7 +6,7 @@ from .config import Settings
 from .llm import aws_client_kwargs
 from .schemas import Segment
 
-def _embeddings(settings: Settings) -> BedrockEmbeddings:
+def bedrock_embeddings(settings: Settings) -> BedrockEmbeddings:
     return BedrockEmbeddings(
         model_id=settings.embed_model,
         dimensions=settings.embed_dimensions,
@@ -16,7 +16,7 @@ def _embeddings(settings: Settings) -> BedrockEmbeddings:
 
 def build_index(segments: list[Segment], settings: Settings) -> InMemoryVectorStore:
     """Embed the transcript chunks into an in-memory store (nothing touches disk)."""
-    return InMemoryVectorStore.from_documents(_segment_chunks(segments, settings), _embeddings(settings))
+    return InMemoryVectorStore.from_documents(_segment_chunks(segments, settings), bedrock_embeddings(settings))
 
 def _segment_chunks(segments: list[Segment], settings: Settings) -> list[Document]:
     docs: list[Document] = []

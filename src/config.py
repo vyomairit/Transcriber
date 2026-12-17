@@ -49,6 +49,12 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     
+    # Live RAGAS evaluation of answers (GET /evaluations/{ask_id}); scored by Bedrock.
+    enable_evaluation: bool = True
+    eval_llm_model: Optional[str] = None      # judge model; None = llm_model
+    eval_timeout_seconds: int = 90            # per metric
+    eval_answer_relevancy_strictness: int = 3  # questions generated per answer (more = steadier, costlier)
+
     # Optional: when unset, boto3's default credential chain is used (env, ~/.aws, IAM role).
     aws_access_key_id: Optional[SecretStr] = None
     aws_secret_access_key: Optional[SecretStr] = None

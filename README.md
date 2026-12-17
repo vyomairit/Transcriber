@@ -113,6 +113,26 @@ Request:
       -H "Content-Type: application/json" \
       -d '{"question":"Summarize the risks discussed."}'
 
+### GET /evaluations/{ask_id}
+
+Live RAGAS scores for one answer. `/ask` returns `ask_id` (the stream endpoint sends it in
+the `X-Ask-Id` header). Scores stream as Server-Sent Events, one `event: metric` per metric
+as soon as it is ready, then `event: done`. Re-requesting replays cached scores.
+
+    curl -N http://localhost:8000/evaluations/<ask_id>
+
+    event: metric
+    data: {"metric": "faithfulness", "label": "Faithfulness", "value": 1.0, "seconds": 2.4, ...}
+
+Metrics (all reference-free, 0 to 1, higher is better):
+
+| Metric | Measures |
+|---|---|
+| `faithfulness` | Share of the answer's claims supported by the context it was given |
+| `answer_relevancy` | How directly the answer addresses the question |
+| `context_precision` | Whether the useful context chunks were ranked first |
+| `context_relevance` | How relevant the retrieved context is to the question |
+
 ### DELETE /jobs/{job_id}/index
 
 Drop the job's in-memory embeddings (the UI calls this when you remove a job from the
@@ -152,6 +172,17 @@ list or close the tab). The transcript is kept; the next question rebuilds the i
   from `LLM_MODEL` (Nova Micro: 128K tokens) or set with `LLM_CONTEXT_TOKENS`. Transcripts
   up to 60% of the window are summarized in one call; longer ones use map-reduce. With
   Nova Micro, every transcript within the 40-minute cap fits in a single call.
+
+- **Live evaluation uses RAGAS 0.4 metric collections, judged by Bedrock.** Small adapters
+  (`src/evaluation.py`) implement RAGAS's LLM and embedding interfaces on the app's
+  Bedrock clients (Nova via tool-use structured output at temperature 0, Titan
+  embeddings), so no OpenAI or LiteLLM setup is needed. Each answer's question, response
+  and the exact context the model saw are kept in memory under its `ask_id`, and dropped
+  with the job's embeddings. Follow-ups are scored against their rewritten standalone
+  question. Settings: `ENABLE_EVALUATION`, `EVAL_LLM_MODEL` (judge, default `LLM_MODEL`),
+  `EVAL_TIMEOUT_SECONDS`, `EVAL_ANSWER_RELEVANCY_STRICTNESS`. Each evaluation costs about
+  10 extra Bedrock calls, run in parallel; the UI can switch auto-evaluation off. RAGAS's
+  usage analytics are disabled (`RAGAS_DO_NOT_TRACK=true`).
 
 ## Scaling past v1
 

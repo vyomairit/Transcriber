@@ -42,6 +42,28 @@ export interface AskResponse {
   mode: "rag" | "stuffed";
   citations: Citation[];
   search_query?: string | null;
+  compressed?: CompressionStep[];
+  ask_id?: string | null;
+}
+
+/** What the server did to fit the model's context window (src/context.py). */
+export type CompressionStep = "history" | "context" | "truncated";
+
+/** One live RAGAS score from GET /evaluations/{ask_id} (src/evaluation.py). */
+export interface EvalMetric {
+  metric: string;
+  label: string;
+  description: string;
+  value: number | null;
+  reason?: string | null;
+  error?: string;
+  seconds?: number;
+}
+
+/** Answer metadata a streamed answer carries in its response headers. */
+export interface StreamMeta {
+  compressed: CompressionStep[];
+  askId: string | null;
 }
 
 export interface HistoryTurn {
