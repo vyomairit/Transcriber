@@ -42,13 +42,16 @@ answer. Transcription runs locally; every model call goes to AWS Bedrock.
 ## Running
 
 Backend (Python 3.13+, [uv](https://docs.astral.sh/uv/)). Needs Bedrock model access to
-Nova Micro and Titan Text Embeddings V2 in your region. AWS credentials can go in `.env`
-(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional `AWS_SESSION_TOKEN`,
-`AWS_DEFAULT_REGION`); if omitted, boto3's default chain is used (environment,
-`~/.aws`, IAM role):
+Nova Micro and Titan Text Embeddings V2 in your region. `.env.dev` lists every setting
+with development defaults and no secrets; load it with `--env-file`:
 
     uv sync
-    uv run uvicorn main:app --reload --port 8000
+    uv run uvicorn main:app --reload --port 8000 --env-file .env.dev
+
+AWS credentials are taken from boto3's default chain (environment, `~/.aws`, SSO, IAM
+role). To keep keys with the project instead, copy `.env.dev` to `.env` (git-ignored),
+fill in `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and optionally `AWS_SESSION_TOKEN`,
+and start uvicorn without `--env-file`; `.env` is read automatically.
 
 Web UI (React 19 + TypeScript + Vite + Tailwind v4, in `frontend/`):
 
@@ -83,7 +86,8 @@ the API directly (then add the UI origin to `CORS_ORIGINS`).
 
 ## Configuration
 
-All settings come from environment variables or `.env` (names are case-insensitive).
+All settings come from environment variables or `.env` (names are case-insensitive);
+`.env.dev` has them all with comments.
 
 | Variable | Default | Purpose |
 |---|---|---|
