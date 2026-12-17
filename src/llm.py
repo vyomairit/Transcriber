@@ -15,3 +15,33 @@ def bedrock_llm(settings: Settings) -> ChatBedrockConverse:
         aws_secret_access_key=settings.aws_secret_access_key,
         aws_session_token=settings.aws_session_token,
     )
+
+
+# Context windows (tokens) of common Bedrock models, matched by substring so
+# cross-region inference profiles like "us.amazon.nova-micro-v1:0" work too.
+# First match wins, so more specific keys come first.
+_CONTEXT_WINDOWS = (
+    ("amazon.nova-micro", 128_000),
+    ("amazon.nova-lite", 300_000),
+    ("amazon.nova-pro", 300_000),
+    ("amazon.nova-premier", 1_000_000),
+    ("anthropic.claude", 200_000),
+    ("meta.llama3", 128_000),
+)
+# Unknown model: assume a modest window so long transcripts fall back to map-reduce
+# rather than overflowing the model.
+_DEFAULT_CONTEXT_WINDOW = 32_000
+
+
+def context_window(settings: Settings) -> int:
+    """Context window of the configured Bedrock model, in tokens.
+
+    LLM_CONTEXT_TOKENS overrides the lookup, e.g. for a model not listed above.
+    """
+    if settings.llm_context_tokens:
+        return settings.llm_context_tokens
+    model = settings.llm_model.lower()
+    for key, tokens in _CONTEXT_WINDOWS:
+        if key in model:
+            return tokens
+    return _DEFAULT_CONTEXT_WINDOW

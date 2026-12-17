@@ -120,8 +120,10 @@ Request:
   rewritten into a standalone question (one extra small LLM call) so retrieval
   matches the right chunks. The last `max_history_turns` messages (default 6) then go
   into the answer prompt. A first question skips the rewrite.
-- **`num_ctx=16384`** overrides Ollama's ~2k default so long transcripts
-  aren't silently truncated.
+- **Summary length budget follows the Bedrock model's context window**, looked up
+  from `LLM_MODEL` (Nova Micro: 128K tokens) or set with `LLM_CONTEXT_TOKENS`. Transcripts
+  up to 60% of the window are summarized in one call; longer ones use map-reduce. With
+  Nova Micro, every transcript within the 40-minute cap fits in a single call.
 
 ## Scaling past v1
 

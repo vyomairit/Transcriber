@@ -24,7 +24,8 @@ class Settings(BaseSettings):
     llm_model: str = "us.amazon.nova-micro-v1:0"
     region_name: str = Field("us-east-1", validation_alias=AliasChoices("region_name", "AWS_DEFAULT_REGION"))
     embed_model: str = "nomic-embed-text"
-    num_ctx: int = 16384
+    # Context window of llm_model in tokens; None = look it up from the model id (src/llm.py).
+    llm_context_tokens: Optional[int] = None
     temperature: float = 0.2
     
     enable_rag: bool = True

@@ -2,7 +2,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .config import Settings
-from .llm import bedrock_llm
+from .llm import bedrock_llm, context_window
 
 _STYLE = {
     "bullets": "Summarize the transcript as concise bullet points.",
@@ -10,15 +10,20 @@ _STYLE = {
     "action_items": "Extract concrete action items, noting the owner when one is mentioned.",
 }
 
-    
-def _estimate_tokens(text:str): return len(text.strip())//4
+# Share of the model's context window a transcript may use in one call; the rest
+# covers the prompt, instructions and the generated summary.
+_SINGLE_SHOT_SHARE = 0.6
+_MAP_CHUNK_SHARE = 0.5
+
+
+def _estimate_tokens(text: str): return len(text.strip()) // 4
 
 def summarize(text:str, style:str, instructions: str|None, settings: Settings):
     llm = bedrock_llm(settings)
     hint = _STYLE.get(style, _STYLE["bullets"])
     extra = f"\nAdditional instructions:{instructions}" if instructions else ""
-    budget = int(settings.num_ctx*0.6)
-    
+    budget = int(context_window(settings) * _SINGLE_SHOT_SHARE)
+
     if _estimate_tokens(text) <= budget:
         prompt = ChatPromptTemplate.from_messages([
             ("system", "You summarize audio transcripts faithfully. Never invent facts."),
@@ -30,8 +35,8 @@ def summarize(text:str, style:str, instructions: str|None, settings: Settings):
 
 def _map_reduce(text: str, hint: str, extra:str, llm, settings: Settings):
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size = int(settings.num_ctx*0.5)*4,
-        chunk_overlap = settings.chunk_overlap_chars
+        chunk_size=int(context_window(settings) * _MAP_CHUNK_SHARE) * 4,  # ~4 chars per token
+        chunk_overlap=settings.chunk_overlap_chars,
     )
     chunks = splitter.split_text(text)
     
