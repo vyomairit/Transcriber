@@ -1,12 +1,19 @@
+from langchain_aws import BedrockEmbeddings
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
-from langchain_ollama import OllamaEmbeddings
 
 from .config import Settings
+from .llm import aws_client_kwargs
 from .schemas import Segment
 
-def _embeddings(settings: Settings) -> OllamaEmbeddings:
-    return OllamaEmbeddings(model=settings.embed_model, base_url=settings.ollama_base_url)
+def _embeddings(settings: Settings) -> BedrockEmbeddings:
+    return BedrockEmbeddings(
+        model_id=settings.embed_model,
+        dimensions=settings.embed_dimensions,
+        # Unit vectors make Chroma's default L2 distance rank the same as cosine similarity.
+        normalize=True,
+        **aws_client_kwargs(settings),
+    )
 
 def build_index(segments: list[Segment], settings: Settings, collection_name: str) -> Chroma:
     docs = _segment_chunks(segments, settings)

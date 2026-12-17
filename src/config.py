@@ -20,10 +20,11 @@ class Settings(BaseSettings):
     max_audio_seconds: int = 40*60
     max_upload_mb: int = 40
     
-    ollama_base_url: str = "http://localhost:11434"
     llm_model: str = "us.amazon.nova-micro-v1:0"
     region_name: str = Field("us-east-1", validation_alias=AliasChoices("region_name", "AWS_DEFAULT_REGION"))
-    embed_model: str = "nomic-embed-text"
+    # Bedrock embedding model; Titan Text Embeddings V2 outputs 1024/512/256 dims (default 1024).
+    embed_model: str = "amazon.titan-embed-text-v2:0"
+    embed_dimensions: Optional[int] = None
     # Context window of llm_model in tokens; None = look it up from the model id (src/llm.py).
     llm_context_tokens: Optional[int] = None
     temperature: float = 0.2

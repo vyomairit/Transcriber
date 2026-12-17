@@ -1,11 +1,12 @@
 # Audio -> Insight
 
 Upload audio (<= 40 min) -> faster-whisper transcript -> AWS Bedrock (Nova Micro)
-summarization and RAG-based Q&A over Chroma, with Ollama (`nomic-embed-text`) embeddings.
+summarization and RAG-based Q&A over Chroma, with Bedrock Titan Text Embeddings V2
+(`amazon.titan-embed-text-v2:0`). Transcription runs locally; every model call goes to AWS Bedrock.
 
 ## Running
 
-Backend (needs Bedrock access and a local Ollama with `nomic-embed-text` pulled).
+Backend (needs Bedrock model access to Nova Micro and Titan Text Embeddings V2 in your region).
 AWS credentials can go in `.env` (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, optional
 `AWS_SESSION_TOKEN`, `AWS_DEFAULT_REGION`); if omitted, boto3's default chain is used
 (environment, `~/.aws`, IAM role):
@@ -120,6 +121,11 @@ Request:
   rewritten into a standalone question (one extra small LLM call) so retrieval
   matches the right chunks. The last `max_history_turns` messages (default 6) then go
   into the answer prompt. A first question skips the rewrite.
+- **Embeddings come from Bedrock Titan V2** (`EMBED_MODEL`, `EMBED_DIMENSIONS`: 1024 by
+  default, or 512/256). Each job records the embedding model its index was built with;
+  if that doesn't match the current one (e.g. jobs indexed earlier with Ollama), Q&A
+  sends the full transcript instead. If indexing fails, the transcript is kept and Q&A
+  uses the same fallback.
 - **Summary length budget follows the Bedrock model's context window**, looked up
   from `LLM_MODEL` (Nova Micro: 128K tokens) or set with `LLM_CONTEXT_TOKENS`. Transcripts
   up to 60% of the window are summarized in one call; longer ones use map-reduce. With
@@ -129,4 +135,4 @@ Request:
 
 The in-memory `JobStore` + `BackgroundTasks` are single-process. For multiple
 workers, retries, or persistence across restarts, move `_process` to an
-arq/Celery worker backed by Redis and store jobs + FAISS indexes externally.
+arq/Celery worker backed by Redis and store jobs + vector indexes externally.

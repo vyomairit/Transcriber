@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 import os
 import uuid
 
@@ -28,6 +29,8 @@ async def lifespan(app: FastAPI):
     yield
     
     
+logger = logging.getLogger(__name__)
+
 app = FastAPI(title="Audio Transcript", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
@@ -54,8 +57,13 @@ def _process(job_id: str, path: str, state):
         )
         
         if settings.enable_rag and segments:
-            build_index(segments, settings, collection_name=job_id)
-            jobs.update(job_id, has_index=True, status="done")
+            try:
+                build_index(segments, settings, collection_name=job_id)
+                jobs.update(job_id, has_index=True, embed_model=settings.embed_model, status="done")
+            except Exception:
+                # Keep the transcript: Q&A falls back to sending the full transcript.
+                logger.exception("Indexing failed for job %s; continuing without RAG", job_id)
+                jobs.update(job_id, status="done")
     except Exception as ex:
         jobs.update(job_id, status="error", error=str(ex))
     finally:

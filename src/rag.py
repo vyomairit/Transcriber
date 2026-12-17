@@ -59,7 +59,11 @@ def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | No
     turns = _recent(history, settings)
     search_query = None
 
-    if getattr(job, "has_index", False):
+    # An index built with a different embedding model (e.g. the old Ollama one) can't be
+    # queried with the current one; those jobs use the full transcript instead.
+    use_index = getattr(job, "has_index", False) and getattr(job, "embed_model", None) == settings.embed_model
+
+    if use_index:
         # Retrieval sees only the query string, so follow-ups must be made standalone first.
         search_query = _standalone_question(question, turns, llm, settings) if turns else question
         # ponytail: reconnects Chroma from disk per ask; cache by job_id if latency matters

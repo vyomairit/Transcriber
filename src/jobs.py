@@ -17,12 +17,14 @@ class Job:
     text: Optional[str] = None
     segments: list[Segment] = field(default_factory=list)
     has_index: bool = False
+    # Embedding model the index was built with; queries must use the same model.
+    embed_model: Optional[str] = None
 
 def _serialize(job: Job) -> str:
     return json.dumps({
         "job_id": job.job_id, "status": job.status, "filename": job.filename,
         "error": job.error, "duration_sec": job.duration_sec, "language": job.language,
-        "text": job.text, "has_index": job.has_index,
+        "text": job.text, "has_index": job.has_index, "embed_model": job.embed_model,
         "segments": [s.model_dump() for s in job.segments],
     })
 
