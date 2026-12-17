@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { ask, askStream, messageOf } from "../api";
 import { ts } from "../utils";
 import Markdownish from "./Markdownish";
-import type { Citation, HistoryTurn, SeekFn, TranscriptResponse } from "../types";
+import EvalPanel from "./EvalPanel";
+import type { Citation, CompressionStep, HistoryTurn, SeekFn, TranscriptResponse } from "../types";
 
 interface Message {
   role: "user" | "assistant";
@@ -12,10 +13,19 @@ interface Message {
   citations?: Citation[];
   mode?: "rag" | "stuffed";
   searchQuery?: string | null;
+  compressed?: CompressionStep[];
+  askId?: string | null;
 }
 
-// The server keeps no chat state; it trims to its own max_history_turns, this just bounds the payload.
-const MAX_HISTORY = 12;
+// The server keeps no chat state and compresses long histories to fit the model;
+// this only bounds the request size.
+const MAX_HISTORY = 50;
+
+const COMPRESSION_NOTES: Record<CompressionStep, string> = {
+  history: "Earlier conversation was summarized to fit the model's context window.",
+  context: "The transcript was condensed to the passages relevant to this question.",
+  truncated: "Some context was cut to fit the model's context window.",
+};
 
 /** Completed turns as the API expects them: [{role, content}], oldest first. */
 function toHistory(messages: Message[]): HistoryTurn[] {
@@ -40,7 +50,7 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
   const [stream, setStream] = useState(true);
-  const [k, setK] = useState(4);
+  const [autoEval, setAutoEval] = useState(true);
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -62,16 +72,22 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
     try {
       if (stream) {
         abort.current = new AbortController();
-        await askStream(job.job_id, q, k, history, (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })), abort.current.signal);
-        patchLast((msg) => ({ ...msg, pending: false }));
+        const meta = await askStream(
+          job.job_id, q, undefined, history,
+          (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })),
+          abort.current.signal
+        );
+        patchLast((msg) => ({ ...msg, pending: false, compressed: meta.compressed, askId: meta.askId }));
       } else {
-        const r = await ask(job.job_id, q, k, history);
+        const r = await ask(job.job_id, q, undefined, history);
         patchLast((): Message => ({
           role: "assistant",
           text: r.answer,
           citations: r.citations,
           mode: r.mode,
           searchQuery: r.search_query && r.search_query !== q ? r.search_query : null,
+          compressed: r.compressed,
+          askId: r.ask_id,
         }));
       }
     } catch (e) {
@@ -90,16 +106,9 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
           <input type="checkbox" checked={stream} onChange={(e) => setStream(e.target.checked)} className="accent-indigo-600" />
           Stream answer
         </label>
-        <label className="inline-flex items-center gap-2" title="How many transcript chunks to retrieve">
-          Context chunks
-          <input
-            type="number"
-            min={1}
-            max={20}
-            value={k}
-            onChange={(e) => setK(Number(e.target.value) || 1)}
-            className="w-16 rounded-md border border-slate-300 px-2 py-1"
-          />
+        <label className="inline-flex cursor-pointer items-center gap-2" title="Score each answer live with RAGAS (extra Bedrock calls per answer)">
+          <input type="checkbox" checked={autoEval} onChange={(e) => setAutoEval(e.target.checked)} className="accent-indigo-600" />
+          Evaluate answers
         </label>
         {stream && <span className="text-xs text-slate-400">Turn off streaming to see source citations.</span>}
         {messages.length > 0 && (
@@ -146,24 +155,13 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
                   ))}
                 </span>
               )}
-              {m.citations && m.citations.length > 0 && (
-                <div className="mt-3 border-t border-slate-100 pt-2">
-                  <p className="mb-1 text-xs font-medium text-slate-500">Sources</p>
-                  <ul className="space-y-1">
-                    {m.citations.map((c, j) => (
-                      <li key={j} className="text-xs text-slate-600">
-                        <button
-                          disabled={!onSeek}
-                          onClick={() => onSeek?.(c.start)}
-                          className="mr-1 font-mono text-indigo-600 enabled:hover:underline disabled:text-slate-500"
-                        >
-                          [{ts(c.start)}–{ts(c.end)}]
-                        </button>
-                        {c.text}…
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+              {m.citations && m.citations.length > 0 && <Sources citations={m.citations} onSeek={onSeek} />}
+              {m.compressed && m.compressed.length > 0 && (
+                <ul className="mt-2 space-y-0.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  {m.compressed.map((c) => (
+                    <li key={c}>{COMPRESSION_NOTES[c] ?? c}</li>
+                  ))}
+                </ul>
               )}
               {m.searchQuery && (
                 <p className="mt-2 text-xs text-slate-500">
@@ -175,6 +173,7 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
                   {m.mode === "rag" ? "Retrieved context" : "Full transcript"}
                 </p>
               )}
+              {m.askId && !m.pending && <EvalPanel key={m.askId} askId={m.askId} autoStart={autoEval} />}
             </div>
           )
         )}
@@ -205,5 +204,37 @@ export default function AskTab({ job, onSeek }: AskTabProps) {
         )}
       </form>
     </div>
+  );
+}
+
+/** The transcript passages an answer was based on, collapsed until opened. */
+function Sources({ citations, onSeek }: { citations: Citation[]; onSeek: SeekFn | null }) {
+  return (
+    <details className="group mt-3 rounded-lg border border-slate-200 bg-slate-50/60 open:bg-white">
+      <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 group-open:rounded-b-none group-open:border-b group-open:border-slate-200 [&::-webkit-details-marker]:hidden">
+        <span>
+          Sources <span className="font-normal text-slate-400">· {citations.length} transcript passage{citations.length === 1 ? "" : "s"}</span>
+        </span>
+        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-4 w-4 text-slate-400 transition-transform group-open:rotate-180">
+          <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.17l3.71-3.94a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z" clipRule="evenodd" />
+        </svg>
+      </summary>
+      <ul className="space-y-1.5 px-3 py-2">
+        {citations.map((c, j) => (
+          <li key={j} className="text-xs leading-relaxed text-slate-600">
+            <button
+              type="button"
+              disabled={!onSeek}
+              onClick={() => onSeek?.(c.start)}
+              title={onSeek ? "Play from here" : undefined}
+              className="mr-1 font-mono text-indigo-600 enabled:hover:underline disabled:text-slate-500"
+            >
+              [{ts(c.start)}–{ts(c.end)}]
+            </button>
+            {c.text}…
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
