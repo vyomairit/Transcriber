@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { dropIndex, health } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import { health } from "./api";
 import { loadHistory, saveHistory } from "./utils";
+import type { HistoryEntry, JobStatus, JobUpdate } from "./types";
 import UploadPanel from "./components/UploadPanel";
 import JobList from "./components/JobList";
 import JobView from "./components/JobView";
 
 export default function App() {
-  const [history, setHistory] = useState(loadHistory);
-  const [selected, setSelected] = useState(() => loadHistory()[0]?.job_id ?? null);
+  const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
+  const [selected, setSelected] = useState<string | null>(() => loadHistory()[0]?.job_id ?? null);
   // Object URLs of files uploaded in this tab, so the player can replay them.
   // The backend deletes the audio after transcription, so this can't come from the server.
-  const [audioUrls, setAudioUrls] = useState({});
-  const [backendUp, setBackendUp] = useState(null);
+  const [audioUrls, setAudioUrls] = useState<Record<string, string>>({});
+  const [backendUp, setBackendUp] = useState<boolean | null>(null);
 
   useEffect(() => {
     const check = () => health().then(() => setBackendUp(true), () => setBackendUp(false));
@@ -24,25 +25,10 @@ export default function App() {
     saveHistory(history);
   }, [history]);
 
-  // Embeddings live only for the session: when this tab closes, tell the server to drop
-  // the ones for jobs opened here. (Idle ones also expire server-side if this never arrives.)
-  const opened = useRef(new Set());
-  useEffect(() => {
-    if (selected) opened.current.add(selected);
-  }, [selected]);
-  useEffect(() => {
-    const onHide = (e) => {
-      if (e.persisted) return; // page kept in the back/forward cache: session continues
-      opened.current.forEach((id) => dropIndex(id, { keepalive: true }));
-    };
-    window.addEventListener("pagehide", onHide);
-    return () => window.removeEventListener("pagehide", onHide);
-  }, []);
-
-  const upsertJob = useCallback((job) => {
+  const upsertJob = useCallback((job: JobUpdate) => {
     setHistory((prev) => {
       const i = prev.findIndex((j) => j.job_id === job.job_id);
-      const entry = {
+      const entry: HistoryEntry = {
         job_id: job.job_id,
         filename: job.filename ?? prev[i]?.filename,
         status: job.status,
@@ -56,15 +42,13 @@ export default function App() {
     });
   }, []);
 
-  const onUploaded = (job, file) => {
+  const onUploaded = (job: JobStatus, file: File) => {
     upsertJob(job);
     setAudioUrls((m) => ({ ...m, [job.job_id]: URL.createObjectURL(file) }));
     setSelected(job.job_id);
   };
 
-  const removeJob = (id) => {
-    dropIndex(id); // user cleared this job: free its embeddings on the server
-    opened.current.delete(id);
+  const removeJob = (id: string) => {
     setHistory((prev) => prev.filter((j) => j.job_id !== id));
     if (selected === id) setSelected(null);
   };
@@ -96,7 +80,7 @@ export default function App() {
             selected={selected}
             onSelect={setSelected}
             onRemove={removeJob}
-            onOpenById={(id) => {
+            onOpenById={(id: string) => {
               upsertJob({ job_id: id, status: "queued" });
               setSelected(id);
             }}
@@ -114,7 +98,7 @@ export default function App() {
   );
 }
 
-function BackendBadge({ up }) {
+function BackendBadge({ up }: { up: boolean | null }) {
   const [label, cls] =
     up === null
       ? ["Checking backend…", "bg-slate-100 text-slate-600"]
@@ -130,7 +114,7 @@ function BackendBadge({ up }) {
 }
 
 function EmptyState() {
-  const steps = [
+  const steps: [string, string][] = [
     ["Upload", "Drop an audio file up to 40 minutes."],
     ["Transcribe", "faster-whisper turns speech into timestamped text."],
     ["Summarize", "Get bullets, a paragraph, or action items."],

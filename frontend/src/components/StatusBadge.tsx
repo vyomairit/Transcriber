@@ -1,4 +1,6 @@
-const STYLES = {
+import type { JobStatusValue } from "../types";
+
+const STYLES: Record<JobStatusValue, string> = {
   queued: "bg-slate-100 text-slate-700",
   transcribing: "bg-amber-50 text-amber-700",
   indexing: "bg-sky-50 text-sky-700",
@@ -6,7 +8,7 @@ const STYLES = {
   error: "bg-rose-50 text-rose-700",
 };
 
-export default function StatusBadge({ status }) {
+export default function StatusBadge({ status }: { status: JobStatusValue }) {
   const active = status === "queued" || status === "transcribing" || status === "indexing";
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${STYLES[status] || STYLES.queued}`}>

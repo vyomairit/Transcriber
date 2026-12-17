@@ -1,10 +1,17 @@
 import { useMemo, useState } from "react";
 import { baseName, download, toSrt, ts } from "../utils";
 import CopyButton from "./CopyButton";
+import type { SeekFn, TranscriptResponse } from "../types";
 
-export default function TranscriptTab({ job, currentTime, onSeek }) {
+interface TranscriptTabProps {
+  job: TranscriptResponse;
+  currentTime: number | null;
+  onSeek: SeekFn | null;
+}
+
+export default function TranscriptTab({ job, currentTime, onSeek }: TranscriptTabProps) {
   const [query, setQuery] = useState("");
-  const segments = job.segments || [];
+  const segments = useMemo(() => job.segments || [], [job.segments]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -70,11 +77,11 @@ export default function TranscriptTab({ job, currentTime, onSeek }) {
   );
 }
 
-function Highlight({ text, query }) {
+function Highlight({ text, query }: { text: string; query: string }) {
   const q = query.trim();
-  if (!q) return text;
+  if (!q) return <>{text}</>;
   const parts = text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi"));
-  return parts.map((p, i) =>
+  const nodes = parts.map((p, i) =>
     p.toLowerCase() === q.toLowerCase() ? (
       <mark key={i} className="rounded bg-amber-200 px-0.5">
         {p}
@@ -83,4 +90,5 @@ function Highlight({ text, query }) {
       p
     )
   );
+  return <>{nodes}</>;
 }

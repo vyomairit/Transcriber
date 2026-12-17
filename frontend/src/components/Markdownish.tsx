@@ -1,13 +1,22 @@
+import type { SeekFn } from "../types";
+
 // Tiny renderer for LLM output: bullets, numbered lists, **bold**, and clickable [mm:ss] stamps.
 // Avoids pulling in a markdown library for a handful of patterns.
-function parseStamp(s) {
+type Block = { ordered: boolean; items: string[] } | { heading: string } | { p: string };
+
+interface Props {
+  text: string;
+  onSeek?: SeekFn | null;
+}
+
+function parseStamp(s: string): number {
   const parts = s.split(":").map(Number);
   return parts.reduce((acc, n) => acc * 60 + n, 0);
 }
 
-function Inline({ text, onSeek }) {
+function Inline({ text, onSeek }: Props) {
   const tokens = text.split(/(\*\*[^*]+\*\*|\[\d{1,2}:\d{2}(?::\d{2})?(?:\s*-\s*\d{1,2}:\d{2}(?::\d{2})?)?\])/g);
-  return tokens.map((t, i) => {
+  const nodes = tokens.map((t, i) => {
     if (t.startsWith("**") && t.endsWith("**")) return <strong key={i}>{t.slice(2, -2)}</strong>;
     const m = t.match(/^\[(\d{1,2}:\d{2}(?::\d{2})?)/);
     if (m) {
@@ -23,11 +32,12 @@ function Inline({ text, onSeek }) {
     }
     return t;
   });
+  return <>{nodes}</>;
 }
 
-export default function Markdownish({ text, onSeek }) {
-  const blocks = [];
-  let list = null;
+export default function Markdownish({ text, onSeek }: Props) {
+  const blocks: Block[] = [];
+  let list: { ordered: boolean; items: string[] } | null = null;
   for (const raw of text.split("\n")) {
     const line = raw.trimEnd();
     const bullet = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
@@ -48,7 +58,7 @@ export default function Markdownish({ text, onSeek }) {
   return (
     <div className="space-y-2 text-sm leading-relaxed text-slate-800">
       {blocks.map((b, i) => {
-        if (b.items) {
+        if ("items" in b) {
           const Tag = b.ordered ? "ol" : "ul";
           return (
             <Tag key={i} className={`space-y-1 pl-5 ${b.ordered ? "list-decimal" : "list-disc"}`}>
@@ -60,7 +70,7 @@ export default function Markdownish({ text, onSeek }) {
             </Tag>
           );
         }
-        if (b.heading) return <p key={i} className="font-semibold"><Inline text={b.heading} onSeek={onSeek} /></p>;
+        if ("heading" in b) return <p key={i} className="font-semibold"><Inline text={b.heading} onSeek={onSeek} /></p>;
         return <p key={i}><Inline text={b.p} onSeek={onSeek} /></p>;
       })}
     </div>

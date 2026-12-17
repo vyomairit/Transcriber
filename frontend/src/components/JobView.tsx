@@ -1,30 +1,39 @@
-import { useEffect, useRef, useState } from "react";
-import { getJob } from "../api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { getJob, messageOf } from "../api";
 import { duration } from "../utils";
 import StatusBadge from "./StatusBadge";
 import TranscriptTab from "./TranscriptTab";
 import SummaryTab from "./SummaryTab";
 import AskTab from "./AskTab";
+import type { JobStatusValue, JobUpdate, TranscriptResponse } from "../types";
 
-const STEPS = [
+const STEPS: [JobStatusValue, string][] = [
   ["queued", "Queued"],
   ["transcribing", "Transcribing"],
   ["indexing", "Indexing"],
   ["done", "Ready"],
 ];
-const TERMINAL = new Set(["done", "error"]);
+const TERMINAL = new Set<JobStatusValue>(["done", "error"]);
 
-export default function JobView({ jobId, audioUrl, onUpdate }) {
-  const [job, setJob] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  const [tab, setTab] = useState("transcript");
+type TabKey = "transcript" | "summary" | "ask";
+
+interface JobViewProps {
+  jobId: string;
+  audioUrl?: string;
+  onUpdate: (job: JobUpdate) => void;
+}
+
+export default function JobView({ jobId, audioUrl, onUpdate }: JobViewProps) {
+  const [job, setJob] = useState<TranscriptResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabKey>("transcript");
   const [currentTime, setCurrentTime] = useState(0);
-  const audio = useRef(null);
+  const audio = useRef<HTMLAudioElement>(null);
 
   // Poll GET /jobs/{id} until the job reaches done or error.
   useEffect(() => {
     let cancelled = false;
-    let timer;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = async () => {
       try {
         const j = await getJob(jobId);
@@ -35,8 +44,9 @@ export default function JobView({ jobId, audioUrl, onUpdate }) {
         if (!TERMINAL.has(j.status)) timer = setTimeout(poll, 2000);
       } catch (e) {
         if (cancelled) return;
-        setLoadError(e.message);
-        if (e.message !== "Job not found") timer = setTimeout(poll, 4000);
+        const msg = messageOf(e);
+        setLoadError(msg);
+        if (msg !== "Job not found") timer = setTimeout(poll, 4000);
       }
     };
     poll();
@@ -46,7 +56,7 @@ export default function JobView({ jobId, audioUrl, onUpdate }) {
     };
   }, [jobId, onUpdate]);
 
-  const seek = (t) => {
+  const seek = (t: number) => {
     if (!audio.current) return;
     audio.current.currentTime = t;
     audio.current.play().catch(() => {});
@@ -65,7 +75,7 @@ export default function JobView({ jobId, audioUrl, onUpdate }) {
   }
 
   const ready = job.status === "done";
-  const tabs = [
+  const tabs: [TabKey, string][] = [
     ["transcript", "Transcript"],
     ["summary", "Summary"],
     ["ask", "Ask"],
@@ -144,11 +154,11 @@ export default function JobView({ jobId, audioUrl, onUpdate }) {
   );
 }
 
-function Card({ children, className = "p-4 sm:p-6" }) {
+function Card({ children, className = "p-4 sm:p-6" }: { children: ReactNode; className?: string }) {
   return <div className={`rounded-2xl border border-slate-200 bg-white shadow-sm ${className}`}>{children}</div>;
 }
 
-function Stepper({ status }) {
+function Stepper({ status }: { status: JobStatusValue }) {
   const current = STEPS.findIndex(([s]) => s === status);
   return (
     <ol className="mt-5 grid grid-cols-4 gap-2">
@@ -169,7 +179,7 @@ function Stepper({ status }) {
   );
 }
 
-function CopyId({ id }) {
+function CopyId({ id }: { id: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <button

@@ -1,6 +1,11 @@
 import { useState } from "react";
 
-export default function CopyButton({ text, label = "Copy" }) {
+interface CopyButtonProps {
+  text: string;
+  label?: string;
+}
+
+export default function CopyButton({ text, label = "Copy" }: CopyButtonProps) {
   const [done, setDone] = useState(false);
   return (
     <button

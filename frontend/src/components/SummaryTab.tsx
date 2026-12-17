@@ -1,21 +1,22 @@
 import { useState } from "react";
-import { summarize } from "../api";
+import { messageOf, summarize } from "../api";
 import { baseName, download } from "../utils";
 import CopyButton from "./CopyButton";
 import Markdownish from "./Markdownish";
+import type { SummarizeResponse, SummaryStyle, TranscriptResponse } from "../types";
 
-const STYLES = [
+const STYLES: [SummaryStyle, string, string][] = [
   ["bullets", "Bullet points", "Concise key points"],
   ["paragraph", "Paragraph", "One or two tight paragraphs"],
   ["action_items", "Action items", "Tasks with owners"],
 ];
 
-export default function SummaryTab({ job }) {
-  const [style, setStyle] = useState("bullets");
+export default function SummaryTab({ job }: { job: TranscriptResponse }) {
+  const [style, setStyle] = useState<SummaryStyle>("bullets");
   const [instructions, setInstructions] = useState("");
-  const [results, setResults] = useState({}); // style -> {summary, method}
+  const [results, setResults] = useState<Partial<Record<SummaryStyle, SummarizeResponse>>>({});
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState<string | null>(null);
   const result = results[style];
 
   async function run() {
@@ -25,7 +26,7 @@ export default function SummaryTab({ job }) {
       const r = await summarize(job.job_id, style, instructions.trim());
       setResults((m) => ({ ...m, [style]: r }));
     } catch (e) {
-      setError(e.message);
+      setError(messageOf(e));
     } finally {
       setLoading(false);
     }

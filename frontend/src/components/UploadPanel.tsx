@@ -1,16 +1,22 @@
 import { useRef, useState } from "react";
-import { uploadAudio } from "../api";
+import { messageOf, uploadAudio } from "../api";
+import type { JobStatus } from "../types";
 
 const ACCEPT = "audio/*,video/*,.mp3,.wav,.m4a,.ogg,.flac,.webm,.mp4,.aac";
 
-export default function UploadPanel({ onUploaded, disabled }) {
-  const input = useRef(null);
+interface UploadPanelProps {
+  onUploaded: (job: JobStatus, file: File) => void;
+  disabled: boolean;
+}
+
+export default function UploadPanel({ onUploaded, disabled }: UploadPanelProps) {
+  const input = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
-  const [progress, setProgress] = useState(null); // null | 0..1 | "probing"
-  const [error, setError] = useState(null);
+  const [progress, setProgress] = useState<number | "probing" | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const busy = progress !== null;
 
-  async function handle(file) {
+  async function handle(file: File | undefined) {
     if (!file || busy) return;
     setError(null);
     setProgress(0);
@@ -18,7 +24,7 @@ export default function UploadPanel({ onUploaded, disabled }) {
       const job = await uploadAudio(file, (p) => setProgress(p >= 1 ? "probing" : p));
       onUploaded(job, file);
     } catch (e) {
-      setError(e.message);
+      setError(messageOf(e));
     } finally {
       setProgress(null);
       if (input.current) input.current.value = "";
@@ -61,11 +67,11 @@ export default function UploadPanel({ onUploaded, disabled }) {
           <div className="h-2 overflow-hidden rounded-full bg-slate-100">
             <div
               className={`h-full rounded-full bg-indigo-500 transition-all ${progress === "probing" ? "w-full animate-pulse" : ""}`}
-              style={progress === "probing" ? undefined : { width: `${Math.round(progress * 100)}%` }}
+              style={typeof progress === "number" ? { width: `${Math.round(progress * 100)}%` } : undefined}
             />
           </div>
           <p className="mt-1 text-xs text-slate-500">
-            {progress === "probing" ? "Checking audio duration…" : `${Math.round(progress * 100)}% uploaded`}
+            {typeof progress === "number" ? `${Math.round(progress * 100)}% uploaded` : "Checking audio duration…"}
           </p>
         </div>
       )}

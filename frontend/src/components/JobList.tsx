@@ -1,8 +1,17 @@
 import { useState } from "react";
 import StatusBadge from "./StatusBadge";
 import { duration } from "../utils";
+import type { HistoryEntry } from "../types";
 
-export default function JobList({ jobs, selected, onSelect, onRemove, onOpenById }) {
+interface JobListProps {
+  jobs: HistoryEntry[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onRemove: (id: string) => void;
+  onOpenById: (id: string) => void;
+}
+
+export default function JobList({ jobs, selected, onSelect, onRemove, onOpenById }: JobListProps) {
   const [id, setId] = useState("");
 
   return (
@@ -28,7 +37,7 @@ export default function JobList({ jobs, selected, onSelect, onRemove, onOpenById
               </button>
               <button
                 onClick={() => onRemove(j.job_id)}
-                title="Remove from list and clear its embeddings"
+                title="Remove from list"
                 className="absolute right-2 top-2 rounded p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100"
               >
                 <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor">

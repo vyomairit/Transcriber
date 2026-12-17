@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { ask, askStream } from "../api";
+import { ask, askStream, messageOf } from "../api";
 import { ts } from "../utils";
 import Markdownish from "./Markdownish";
+import type { Citation, HistoryTurn, SeekFn, TranscriptResponse } from "../types";
 
-// The server keeps no chat state and compresses long histories to fit the model;
-// this only bounds the request size.
-const MAX_HISTORY = 50;
+interface Message {
+  role: "user" | "assistant";
+  text: string;
+  pending?: boolean;
+  error?: string;
+  citations?: Citation[];
+  mode?: "rag" | "stuffed";
+  searchQuery?: string | null;
+}
 
-const COMPRESSION_NOTES = {
-  history: "Earlier conversation was summarized to fit the model's context window.",
-  context: "The transcript was condensed to the passages relevant to this question.",
-  truncated: "Some context was cut to fit the model's context window.",
-};
+// The server keeps no chat state; it trims to its own max_history_turns, this just bounds the payload.
+const MAX_HISTORY = 12;
 
 /** Completed turns as the API expects them: [{role, content}], oldest first. */
-function toHistory(messages) {
-  const turns = [];
+function toHistory(messages: Message[]): HistoryTurn[] {
+  const turns: HistoryTurn[] = [];
   for (let i = 0; i + 1 < messages.length; i += 2) {
     const [q, a] = [messages[i], messages[i + 1]];
     // Skip failed exchanges so the model doesn't build on an error or an empty answer.
@@ -27,23 +31,28 @@ function toHistory(messages) {
 
 const SUGGESTIONS = ["What were the main topics discussed?", "What decisions were made?", "Were any deadlines mentioned?"];
 
-export default function AskTab({ job, onSeek }) {
-  const [messages, setMessages] = useState([]); // {role, text, citations?, mode?, error?}
+interface AskTabProps {
+  job: TranscriptResponse;
+  onSeek: SeekFn | null;
+}
+
+export default function AskTab({ job, onSeek }: AskTabProps) {
+  const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
   const [stream, setStream] = useState(true);
   const [k, setK] = useState(4);
   const [busy, setBusy] = useState(false);
-  const abort = useRef(null);
-  const bottom = useRef(null);
+  const abort = useRef<AbortController | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages]);
   useEffect(() => () => abort.current?.abort(), []);
 
-  const patchLast = (fn) => setMessages((m) => [...m.slice(0, -1), fn(m[m.length - 1])]);
+  const patchLast = (fn: (msg: Message) => Message) => setMessages((m) => [...m.slice(0, -1), fn(m[m.length - 1])]);
 
-  async function send(q) {
+  async function send(q: string) {
     q = q.trim();
     if (!q || busy) return;
     const history = toHistory(messages);
@@ -53,26 +62,21 @@ export default function AskTab({ job, onSeek }) {
     try {
       if (stream) {
         abort.current = new AbortController();
-        const compressed = await askStream(
-          job.job_id, q, k, history,
-          (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })),
-          abort.current.signal
-        );
-        patchLast((msg) => ({ ...msg, pending: false, compressed }));
+        await askStream(job.job_id, q, k, history, (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })), abort.current.signal);
+        patchLast((msg) => ({ ...msg, pending: false }));
       } else {
         const r = await ask(job.job_id, q, k, history);
-        patchLast(() => ({
+        patchLast((): Message => ({
           role: "assistant",
           text: r.answer,
           citations: r.citations,
           mode: r.mode,
           searchQuery: r.search_query && r.search_query !== q ? r.search_query : null,
-          compressed: r.compressed,
         }));
       }
     } catch (e) {
-      if (e.name === "AbortError") patchLast((msg) => ({ ...msg, pending: false, text: msg.text + " …(stopped)" }));
-      else patchLast((msg) => ({ ...msg, pending: false, error: e.message }));
+      if (e instanceof Error && e.name === "AbortError") patchLast((msg) => ({ ...msg, pending: false, text: msg.text + " …(stopped)" }));
+      else patchLast((msg) => ({ ...msg, pending: false, error: messageOf(e) }));
     } finally {
       setBusy(false);
       abort.current = null;
@@ -142,7 +146,7 @@ export default function AskTab({ job, onSeek }) {
                   ))}
                 </span>
               )}
-              {m.citations?.length > 0 && (
+              {m.citations && m.citations.length > 0 && (
                 <div className="mt-3 border-t border-slate-100 pt-2">
                   <p className="mb-1 text-xs font-medium text-slate-500">Sources</p>
                   <ul className="space-y-1">
@@ -160,13 +164,6 @@ export default function AskTab({ job, onSeek }) {
                     ))}
                   </ul>
                 </div>
-              )}
-              {m.compressed?.length > 0 && (
-                <ul className="mt-2 space-y-0.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  {m.compressed.map((c) => (
-                    <li key={c}>{COMPRESSION_NOTES[c] || c}</li>
-                  ))}
-                </ul>
               )}
               {m.searchQuery && (
                 <p className="mt-2 text-xs text-slate-500">
