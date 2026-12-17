@@ -7,8 +7,8 @@ answer. Transcription runs locally; every model call goes to AWS Bedrock.
 
 ![End-to-end flow: upload, background transcription and indexing, summaries, Q&A with context compression, live evaluation](docs/flow.png)
 
-<sub>Source: [`docs/flow.dot`](docs/flow.dot). Regenerate with
-`dot -Tpng -Gdpi=150 docs/flow.dot -o docs/flow.png` (Graphviz).</sub>
+<sub>Source: [`docs/flow.html`](docs/flow.html). Regenerate with
+`node docs/render-flow.mjs` (needs Playwright with Chromium).</sub>
 
 ## How it works
 
@@ -79,7 +79,7 @@ the API directly (then add the UI origin to `CORS_ORIGINS`).
       evaluation.py         RAGAS adapters for Bedrock, AskRecordStore, evaluate_stream()
       schemas.py            Request / response models
     frontend/               React + TypeScript UI
-    docs/flow.dot, flow.png Flowchart above
+    docs/                   Flowchart: flow.html (source), render-flow.mjs, flow.png
 
 ## Configuration
 

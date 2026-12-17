@@ -1,0 +1,222 @@
+<!doctype html>
+<!-- Source for docs/flow.png. Regenerate with: node docs/render-flow.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Audio to Insight flow</title>
+<style>
+  :root {
+    --bg: #FAF8F3; --ink: #1F2937; --muted: #6B7280; --line: #D6D3CC;
+    --ui: #4F46E5; --ui-bg: #EEF0FF;
+    --api: #475569; --card: #FFFFFF;
+    --ask: #B45309; --ask-bg: #FEF3C7;
+    --bed: #C2410C; --bed-bg: #FFEDD5;
+    --mem: #0F766E; --mem-bg: #DDF3EF;
+    --db: #6D28D9; --db-bg: #EDE7FB;
+    --ok: #15803D; --ok-bg: #DCFCE7;
+    --bad: #BE123C; --bad-bg: #FFE4E6;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font: 15px/1.4 Inter, "DejaVu Sans", sans-serif; }
+  .page { width: 2200px; padding: 44px 48px 40px; }
+  header { display: flex; align-items: baseline; gap: 20px; margin-bottom: 28px; }
+  h1 { font-size: 34px; font-weight: 800; letter-spacing: -0.02em; }
+  header p { color: var(--muted); font-size: 17px; }
+
+  .stages { display: grid; grid-template-columns: 1fr 36px 1fr 36px 1.05fr 36px 1fr; align-items: stretch; }
+  .gutter { display: flex; align-items: flex-start; justify-content: center; padding-top: 22px; color: #A8A29E; font-size: 30px; font-weight: 300; }
+  .col { display: flex; flex-direction: column; gap: 18px; }
+
+  .stage { background: #F3F2EE; border: 1px solid var(--line); border-radius: 18px; padding: 16px 16px 18px; display: flex; flex-direction: column; }
+  .stage.grow { flex: 1; }
+  .stage h2 { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; }
+  .num { width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: #fff; display: grid; place-items: center; font-size: 15px; font-weight: 700; flex: none; }
+  .route { font: 600 13px/1.3 "JetBrains Mono", monospace; color: var(--api); margin: 6px 0 14px 40px; }
+
+  .flow { display: flex; flex-direction: column; }
+  .step { background: var(--card); border: 1.5px solid #CBD5E1; border-radius: 12px; padding: 9px 12px; }
+  .step b { font-weight: 650; }
+  .step small { display: block; color: var(--muted); font-size: 13px; margin-top: 1px; }
+  .step.ui { background: var(--ui-bg); border-color: #A5B4FC; }
+  .step.ok { background: var(--ok-bg); border-color: #86EFAC; }
+  .step.q { background: var(--ask-bg); border-color: #FCD34D; }
+  .arrow { height: 22px; display: flex; justify-content: center; }
+  .arrow::before { content: ""; width: 2px; background: #9CA3AF; }
+  .arrow { position: relative; }
+  .arrow::after { content: ""; position: absolute; bottom: 0; border: 6px solid transparent; border-top: 7px solid #9CA3AF; border-bottom: 0; }
+
+  .branch { margin-top: 7px; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
+  .branch div { display: flex; gap: 8px; align-items: baseline; }
+  .yes, .no { font-weight: 700; font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; border-radius: 6px; padding: 1px 6px; flex: none; }
+  .yes { background: var(--ok-bg); color: var(--ok); }
+  .no { background: var(--bad-bg); color: var(--bad); }
+  .note { font-size: 13.5px; border-radius: 10px; padding: 7px 11px; margin-top: 10px; }
+  .note.bad { background: var(--bad-bg); color: #881337; }
+  .note.warn { background: var(--bed-bg); color: #7C2D12; }
+
+  .tag { display: inline-block; font-size: 11.5px; font-weight: 650; border-radius: 999px; padding: 1px 8px; margin: 4px 4px 0 0; white-space: nowrap; }
+  .t-nova, .t-titan { background: var(--bed-bg); color: var(--bed); }
+  .t-mem { background: var(--mem-bg); color: var(--mem); }
+  .t-db { background: var(--db-bg); color: var(--db); }
+
+  .compress { border: 1.5px dashed #FDBA74; border-radius: 12px; background: #FFF7ED; padding: 8px 12px; }
+  .compress ol { padding-left: 20px; font-size: 13.5px; margin-top: 4px; }
+  .compress li { margin: 2px 0; }
+
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .metrics span { background: #fff; border: 1px solid #E5E7EB; border-radius: 8px; padding: 5px 8px; font-size: 13px; text-align: center; }
+
+  footer { margin-top: 26px; display: grid; grid-template-columns: repeat(4, 1fr) 1.15fr; gap: 14px; }
+  .svc { border-radius: 14px; padding: 12px 14px; border: 1.5px solid; font-size: 13.5px; }
+  .svc b { display: block; font-size: 15px; margin-bottom: 2px; }
+  .svc.nova, .svc.titan { background: var(--bed-bg); border-color: #FDBA74; }
+  .svc.nova b, .svc.titan b { color: var(--bed); }
+  .svc.mem { background: var(--mem-bg); border-color: #5EEAD4; } .svc.mem b { color: var(--mem); }
+  .svc.db { background: var(--db-bg); border-color: #C4B5FD; } .svc.db b { color: var(--db); }
+  .legend { border: 1.5px solid var(--line); background: #fff; border-radius: 14px; padding: 10px 14px; font-size: 13.5px; display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; }
+  .sw { width: 26px; height: 16px; border-radius: 5px; border: 1.5px solid; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Audio → Insight</h1>
+    <p>Upload audio, get a transcript, summaries and cited answers, with answers scored live.</p>
+  </header>
+
+  <div class="stages">
+    <!-- 1. Upload -->
+    <div class="col">
+      <section class="stage grow">
+        <h2><span class="num">1</span>Upload</h2>
+        <div class="route">POST /transcribe</div>
+        <div class="flow">
+          <div class="step ui"><b>Drop an audio file</b><small>in the browser, with upload progress</small></div>
+          <div class="arrow"></div>
+          <div class="step"><b>Save to a temp file</b><small>filename sanitized, written in 1 MB chunks</small></div>
+          <div class="arrow"></div>
+          <div class="step q"><b>Within limits?</b><small>≤ 40 MB and ≤ 40 min (read from file metadata, no decoding)</small>
+            <div class="branch">
+              <div><span class="yes">yes</span>continue</div>
+              <div><span class="no">no</span>413 / 400, file deleted, no job</div>
+            </div>
+          </div>
+          <div class="arrow"></div>
+          <div class="step"><b>Create job</b> · <i>queued</i><small>start background task, return <code>job_id</code></small>
+            <span class="tag t-db">SQLite</span></div>
+          <div class="arrow"></div>
+          <div class="step ui"><b>Poll status every 2 s</b><small>GET /jobs/{id}</small></div>
+        </div>
+      </section>
+    </div>
+    <div class="gutter">→</div>
+
+    <!-- 2. Transcribe & index -->
+    <div class="col">
+      <section class="stage grow">
+        <h2><span class="num">2</span>Transcribe &amp; index</h2>
+        <div class="route">background task</div>
+        <div class="flow">
+          <div class="step"><b>Transcribe</b> · <i>transcribing</i><small>faster-whisper (local, loaded once) → timestamped segments</small></div>
+          <div class="arrow"></div>
+          <div class="step"><b>Chunk</b> · <i>indexing</i><small>along segment boundaries, ~1200 chars, timestamps kept</small></div>
+          <div class="arrow"></div>
+          <div class="step"><b>Embed &amp; store</b><small>one in-memory vector index per job, never on disk</small>
+            <span class="tag t-titan">Titan V2</span><span class="tag t-mem">Memory</span></div>
+          <div class="arrow"></div>
+          <div class="step ok"><b>Done</b><small>transcript + segments saved, upload deleted</small>
+            <span class="tag t-db">SQLite</span></div>
+          <div class="note bad"><b>Transcription fails</b> → status <i>error</i>, shown in the UI</div>
+          <div class="note warn"><b>Indexing fails</b> → job still done; index built on the first question</div>
+          <div class="arrow"></div>
+          <div class="step ui"><b>Transcript view</b><small>search, click a line to seek audio, export .txt / .srt</small></div>
+        </div>
+      </section>
+    </div>
+    <div class="gutter">→</div>
+
+    <!-- 3. Summarize + Ask -->
+    <div class="col">
+      <section class="stage">
+        <h2><span class="num">3</span>Summarize</h2>
+        <div class="route">POST /summarize/{id}</div>
+        <div class="flow">
+          <div class="step q"><b>Fits in 60% of the context window?</b>
+            <div class="branch">
+              <div><span class="yes">yes</span>one call</div>
+              <div><span class="no">no</span>map-reduce: summarize parts in parallel, then combine</div>
+            </div>
+            <span class="tag t-nova">Nova Micro</span></div>
+          <div class="arrow"></div>
+          <div class="step ui"><b>Summary</b><small>bullets · paragraph · action items</small></div>
+        </div>
+      </section>
+
+      <section class="stage grow">
+        <h2><span class="num">4</span>Ask</h2>
+        <div class="route">POST /ask/{id} · /ask/{id}/stream</div>
+        <div class="flow">
+          <div class="step ui"><b>Question + chat history</b></div>
+          <div class="arrow"></div>
+          <div class="step"><b>Rewrite follow-up</b> as a standalone question<small>skipped for the first question</small>
+            <span class="tag t-nova">Nova Micro</span></div>
+          <div class="arrow"></div>
+          <div class="step"><b>Retrieve top 4 passages</b><small>rebuilt from saved segments if the index was dropped</small>
+            <span class="tag t-mem">Memory</span><span class="tag t-titan">Titan V2</span></div>
+          <div class="arrow"></div>
+          <div class="compress"><b>Too long for the context window?</b> Compress until it fits:
+            <ol><li>summarize older turns (keep last 4)</li><li>keep only relevant passages</li><li>truncate (last resort)</li></ol>
+          </div>
+          <div class="arrow"></div>
+          <div class="step"><b>Answer</b> with [mm:ss] citations<small>JSON, or streamed token by token</small>
+            <span class="tag t-nova">Nova Micro</span></div>
+          <div class="arrow"></div>
+          <div class="step ui"><b>Answer + collapsible Sources</b><small>record kept under <code>ask_id</code></small>
+            <span class="tag t-mem">Memory</span></div>
+        </div>
+      </section>
+    </div>
+    <div class="gutter">→</div>
+
+    <!-- 5. Evaluate & clear -->
+    <div class="col">
+      <section class="stage">
+        <h2><span class="num">5</span>Evaluate</h2>
+        <div class="route">GET /evaluations/{ask_id} · SSE</div>
+        <div class="flow">
+          <div class="step"><b>RAGAS scores</b>, in parallel<small>judged at temperature 0, cached for replay</small>
+            <div class="metrics"><span>Faithfulness</span><span>Answer relevancy</span><span>Context precision</span><span>Context relevance</span></div>
+            <span class="tag t-nova">Nova Micro</span><span class="tag t-titan">Titan V2</span></div>
+          <div class="arrow"></div>
+          <div class="step ui"><b>Score cards fill in live</b><small>one event per metric as it finishes</small></div>
+        </div>
+      </section>
+
+      <section class="stage grow">
+        <h2><span class="num">6</span>Clear</h2>
+        <div class="route">DELETE /jobs/{id}/index</div>
+        <div class="flow">
+          <div class="step ui"><b>Remove job or close tab</b></div>
+          <div class="note warn" style="margin-top:8px">also after <b>60 min idle</b> and on <b>server shutdown</b></div>
+          <div class="arrow"></div>
+          <div class="step"><b>Drop embeddings + answer records</b><small>transcript stays; the next question rebuilds the index</small>
+            <span class="tag t-mem">Memory</span></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    <div class="svc nova"><b>Nova Micro</b>AWS Bedrock chat model, 128K context: answers, rewrites, compression, summaries, judging</div>
+    <div class="svc titan"><b>Titan Text Embeddings V2</b>AWS Bedrock embedding model for transcript chunks</div>
+    <div class="svc mem"><b>Memory</b>Per-job vector index and answer records; nothing on disk</div>
+    <div class="svc db"><b>SQLite</b>Jobs: status, transcript, segments</div>
+    <div class="legend">
+      <span class="sw" style="background:var(--ui-bg);border-color:#A5B4FC"></span>In the browser
+      <span class="sw" style="background:#fff;border-color:#CBD5E1"></span>On the server
+      <span class="sw" style="background:var(--ask-bg);border-color:#FCD34D"></span>Decision
+    </div>
+  </footer>
+</div>
+</body>
+</html>
