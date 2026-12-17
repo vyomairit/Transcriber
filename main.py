@@ -13,20 +13,22 @@ from src.jobs import JobStore
 from src.rag import prepare
 from src.schemas import AskRequest, AskResponse, JobStatus, SummarizeRequest, SummarizeResponse, TranscriptResponse
 from src.transcription import Transcriber
-from src.embed import build_index
+from src.index_store import SessionIndexStore
 from src.summarize import summarize
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     os.makedirs(settings.upload_dir, exist_ok=True)
-    os.makedirs(settings.chroma_dir, exist_ok=True)
     transcriber = Transcriber(settings)
     transcriber.load()
     app.state.settings = settings
     app.state.transcriber = transcriber
     app.state.jobs = JobStore(settings.db_path)
+    # Embeddings live only in memory for the life of this process; see src/index_store.py.
+    app.state.indexes = SessionIndexStore(settings)
     yield
+    app.state.indexes.clear()
     
     
 logger = logging.getLogger(__name__)
@@ -37,6 +39,7 @@ app.add_middleware(
     allow_origins=get_settings().cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Context-Compressed"],
 )
 
 @app.get("/")
@@ -44,8 +47,8 @@ async def health():
     return {"status": "ok"}
 
 def _process(job_id: str, path: str, state):
-    settings, transcriber, jobs = state.settings, state.transcriber, state.jobs
-    
+    settings, transcriber, jobs, indexes = state.settings, state.transcriber, state.jobs, state.indexes
+
     try:
         jobs.update(job_id, status="transcribing")
         segments, text, duration, language = transcriber.transcribe(path)
@@ -58,12 +61,12 @@ def _process(job_id: str, path: str, state):
         
         if settings.enable_rag and segments:
             try:
-                build_index(segments, settings, collection_name=job_id)
-                jobs.update(job_id, has_index=True, embed_model=settings.embed_model, status="done")
+                # Build eagerly so the first question is fast. If this fails, the index
+                # is retried on the first question; the transcript is kept either way.
+                indexes.build(job_id, segments)
             except Exception:
-                # Keep the transcript: Q&A falls back to sending the full transcript.
-                logger.exception("Indexing failed for job %s; continuing without RAG", job_id)
-                jobs.update(job_id, status="done")
+                logger.exception("Indexing failed for job %s; will retry on first question", job_id)
+            jobs.update(job_id, status="done")
     except Exception as ex:
         jobs.update(job_id, status="error", error=str(ex))
     finally:
@@ -140,6 +143,17 @@ def _require_ready(request: Request, job_id: str):
         raise HTTPException(409, f"Job not ready (status={job.status})")
     return job
 
+@app.delete("/jobs/{job_id}/index")
+async def drop_index(job_id: str, request: Request):
+    """Drop this job's in-memory embeddings (the client cleared it or its session ended).
+
+    The transcript is kept; asking about the job again rebuilds the index.
+    """
+    if request.app.state.jobs.get(job_id) is None:
+        raise HTTPException(404, "Job not found")
+    return {"job_id": job_id, "dropped": request.app.state.indexes.drop(job_id)}
+
+
 @app.post("/summarize/{job_id}", response_model=SummarizeResponse)
 def summarize_job(job_id: str, req: SummarizeRequest, request: Request):
     job = _require_ready(request, job_id)
@@ -155,10 +169,11 @@ def ask_job(job_id:str, req:AskRequest, request:Request):
     if req.k:
         settings = settings.model_copy(update={"retriever_top_k":req.k})
     
-    chain, inputs, citations, mode, search_query = prepare(req.question, job, settings, req.history)
-    answer = chain.invoke(inputs).text
+    p = prepare(req.question, job, settings, req.history, request.app.state.indexes)
+    answer = p.chain.invoke(p.inputs).text
     return AskResponse(
-        job_id=job_id, answer=answer, mode=mode, citations=citations, search_query=search_query,
+        job_id=job_id, answer=answer, mode=p.mode, citations=p.citations,
+        search_query=p.search_query, compressed=p.compressed,
     )
 
 @app.post("/ask/{job_id}/stream")
@@ -167,14 +182,14 @@ async def ask_job_stream(job_id: str, req: AskRequest, request: Request):
     settings = request.app.state.settings
     if req.k:
         settings = settings.model_copy(update={"retriever_top_k": req.k})
-    # prepare() may rewrite the question with the LLM, embeds it and hits Chroma, all
-    # synchronously; keep it off the event loop
-    chain, inputs, _citations, _mode, _query = await run_in_threadpool(
-        prepare, req.question, job, settings, req.history,
+    # prepare() may rewrite the question, (re)build the index, embed the question and
+    # compress the context with LLM calls, all synchronously; keep it off the event loop
+    p = await run_in_threadpool(
+        prepare, req.question, job, settings, req.history, request.app.state.indexes,
     )
 
     async def token_stream():
-        async for part in chain.astream(inputs):
+        async for part in p.chain.astream(p.inputs):
             # Bedrock Converse streams content as a list of blocks; .text flattens it to str
             token = part.text
             if token:
@@ -182,4 +197,6 @@ async def ask_job_stream(job_id: str, req: AskRequest, request: Request):
                 yield "".join(f"data: {line}\n" for line in token.split("\n")) + "\n"
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(token_stream(), media_type="text/event-stream")
+    # The body is the token stream, so compression info travels in a header.
+    headers = {"X-Context-Compressed": ",".join(p.compressed)} if p.compressed else None
+    return StreamingResponse(token_stream(), media_type="text/event-stream", headers=headers)

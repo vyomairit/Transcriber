@@ -28,7 +28,7 @@ export default function JobList({ jobs, selected, onSelect, onRemove, onOpenById
               </button>
               <button
                 onClick={() => onRemove(j.job_id)}
-                title="Remove from list"
+                title="Remove from list and clear its embeddings"
                 className="absolute right-2 top-2 rounded p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover:opacity-100"
               >
                 <svg viewBox="0 0 20 20" className="h-4 w-4" fill="currentColor">

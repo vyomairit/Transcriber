@@ -2,7 +2,7 @@ import json
 import sqlite3
 import threading
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Optional
 from .schemas import Segment
 
@@ -16,22 +16,21 @@ class Job:
     language: Optional[str] = None
     text: Optional[str] = None
     segments: list[Segment] = field(default_factory=list)
-    has_index: bool = False
-    # Embedding model the index was built with; queries must use the same model.
-    embed_model: Optional[str] = None
 
 def _serialize(job: Job) -> str:
     return json.dumps({
         "job_id": job.job_id, "status": job.status, "filename": job.filename,
         "error": job.error, "duration_sec": job.duration_sec, "language": job.language,
-        "text": job.text, "has_index": job.has_index, "embed_model": job.embed_model,
+        "text": job.text,
         "segments": [s.model_dump() for s in job.segments],
     })
 
 def _deserialize(row: str) -> Job:
     d = json.loads(row)
     d["segments"] = [Segment(**s) for s in d["segments"]]
-    return Job(**d)
+    # Ignore fields from older versions (e.g. has_index/embed_model from the Chroma era).
+    known = {f.name for f in fields(Job)}
+    return Job(**{k: v for k, v in d.items() if k in known})
 
 class JobStore:
     def __init__(self, db_path: str):

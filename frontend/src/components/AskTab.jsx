@@ -3,8 +3,15 @@ import { ask, askStream } from "../api";
 import { ts } from "../utils";
 import Markdownish from "./Markdownish";
 
-// The server keeps no chat state; it trims to its own max_history_turns, this just bounds the payload.
-const MAX_HISTORY = 12;
+// The server keeps no chat state and compresses long histories to fit the model;
+// this only bounds the request size.
+const MAX_HISTORY = 50;
+
+const COMPRESSION_NOTES = {
+  history: "Earlier conversation was summarized to fit the model's context window.",
+  context: "The transcript was condensed to the passages relevant to this question.",
+  truncated: "Some context was cut to fit the model's context window.",
+};
 
 /** Completed turns as the API expects them: [{role, content}], oldest first. */
 function toHistory(messages) {
@@ -46,8 +53,12 @@ export default function AskTab({ job, onSeek }) {
     try {
       if (stream) {
         abort.current = new AbortController();
-        await askStream(job.job_id, q, k, history, (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })), abort.current.signal);
-        patchLast((msg) => ({ ...msg, pending: false }));
+        const compressed = await askStream(
+          job.job_id, q, k, history,
+          (tok) => patchLast((msg) => ({ ...msg, text: msg.text + tok })),
+          abort.current.signal
+        );
+        patchLast((msg) => ({ ...msg, pending: false, compressed }));
       } else {
         const r = await ask(job.job_id, q, k, history);
         patchLast(() => ({
@@ -56,6 +67,7 @@ export default function AskTab({ job, onSeek }) {
           citations: r.citations,
           mode: r.mode,
           searchQuery: r.search_query && r.search_query !== q ? r.search_query : null,
+          compressed: r.compressed,
         }));
       }
     } catch (e) {
@@ -148,6 +160,13 @@ export default function AskTab({ job, onSeek }) {
                     ))}
                   </ul>
                 </div>
+              )}
+              {m.compressed?.length > 0 && (
+                <ul className="mt-2 space-y-0.5 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  {m.compressed.map((c) => (
+                    <li key={c}>{COMPRESSION_NOTES[c] || c}</li>
+                  ))}
+                </ul>
               )}
               {m.searchQuery && (
                 <p className="mt-2 text-xs text-slate-500">

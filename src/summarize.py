@@ -45,7 +45,16 @@ def _map_reduce(text: str, hint: str, extra:str, llm, settings: Settings):
         ("human", "{chunk}"),
     ]) | llm
     
-    partials = [map_chain.invoke({"chunk": c}).text for c in chunks]
+    partials = [o.text for o in map_chain.batch([{"chunk": c} for c in chunks], config={"max_concurrency": 4})]
+    # Context compression for the reduce step: if the partial summaries together still
+    # exceed the budget, summarize them again until they fit.
+    budget = int(context_window(settings) * _SINGLE_SHOT_SHARE)
+    for _ in range(5):
+        joined = "\n\n".join(f"- {p}" for p in partials)
+        if _estimate_tokens(joined) <= budget:
+            break
+        partials = [o.text for o in map_chain.batch(
+            [{"chunk": c} for c in splitter.split_text(joined)], config={"max_concurrency": 4})]
     reduce_chain = ChatPromptTemplate.from_messages([
         ("system", "Combine these partial summaries into one coherent result. Never invent facts."),
         ("human", "{hint}{extra}\n\nPartial summaries:\n{joined}"),

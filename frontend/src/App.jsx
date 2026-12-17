@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { health } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { dropIndex, health } from "./api";
 import { loadHistory, saveHistory } from "./utils";
 import UploadPanel from "./components/UploadPanel";
 import JobList from "./components/JobList";
@@ -23,6 +23,21 @@ export default function App() {
   useEffect(() => {
     saveHistory(history);
   }, [history]);
+
+  // Embeddings live only for the session: when this tab closes, tell the server to drop
+  // the ones for jobs opened here. (Idle ones also expire server-side if this never arrives.)
+  const opened = useRef(new Set());
+  useEffect(() => {
+    if (selected) opened.current.add(selected);
+  }, [selected]);
+  useEffect(() => {
+    const onHide = (e) => {
+      if (e.persisted) return; // page kept in the back/forward cache: session continues
+      opened.current.forEach((id) => dropIndex(id, { keepalive: true }));
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, []);
 
   const upsertJob = useCallback((job) => {
     setHistory((prev) => {
@@ -48,6 +63,8 @@ export default function App() {
   };
 
   const removeJob = (id) => {
+    dropIndex(id); // user cleared this job: free its embeddings on the server
+    opened.current.delete(id);
     setHistory((prev) => prev.filter((j) => j.job_id !== id));
     if (selected === id) setSelected(null);
   };

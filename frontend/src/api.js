@@ -33,6 +33,13 @@ export const health = () => request("/");
 export const getJob = (jobId) => request(`/jobs/${jobId}`);
 export const summarize = (jobId, style, instructions) =>
   request(`/summarize/${jobId}`, json({ style, instructions: instructions || null }));
+/**
+ * Drop the job's in-memory embeddings on the server. `keepalive` lets the request
+ * finish while the page is closing. The transcript stays; the next question rebuilds them.
+ */
+export const dropIndex = (jobId, { keepalive = false } = {}) =>
+  fetch(`${API_BASE}/jobs/${jobId}/index`, { method: "DELETE", keepalive }).catch(() => {});
+
 export const ask = (jobId, question, k, history = []) =>
   request(`/ask/${jobId}`, json({ question, k: k || null, history }));
 
@@ -64,6 +71,7 @@ export function uploadAudio(file, onProgress) {
 /**
  * POST /ask/{id}/stream and feed tokens to onToken as they arrive.
  * EventSource only supports GET, so the SSE stream is parsed by hand.
+ * Resolves to the context compression the server applied (from a response header).
  */
 export async function askStream(jobId, question, k, history, onToken, signal) {
   let res;
@@ -74,6 +82,7 @@ export async function askStream(jobId, question, k, history, onToken, signal) {
     throw new Error("Cannot reach the backend. Is the FastAPI server running?");
   }
   if (!res.ok) throw new Error(await errorMessage(res));
+  const compressed = (res.headers.get("X-Context-Compressed") || "").split(",").filter(Boolean);
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -92,8 +101,9 @@ export async function askStream(jobId, question, k, history, onToken, signal) {
         .filter((l) => l.startsWith("data:"))
         .map((l) => l.slice(5).replace(/^ /, ""))
         .join("\n");
-      if (data === "[DONE]") return;
+      if (data === "[DONE]") return compressed;
       onToken(data);
     }
   }
+  return compressed;
 }

@@ -1,7 +1,7 @@
 # Audio -> Insight
 
 Upload audio (<= 40 min) -> faster-whisper transcript -> AWS Bedrock (Nova Micro)
-summarization and RAG-based Q&A over Chroma, with Bedrock Titan Text Embeddings V2
+summarization and RAG-based Q&A over in-memory, per-session embeddings from Bedrock Titan Text Embeddings V2
 (`amazon.titan-embed-text-v2:0`). Transcription runs locally; every model call goes to AWS Bedrock.
 
 ## Running
@@ -95,8 +95,13 @@ Response:
     {
       "answer": "...",
       "citations": [ ... ],
-      "search_query": "Who owns the March 15 deadline?"
+      "search_query": "Who owns the March 15 deadline?",
+      "compressed": []
     }
+
+`compressed` lists what was done to fit the model's context window, if anything:
+`"history"`, `"context"`, `"truncated"` (see Design notes). The stream endpoint sends
+the same list in the `X-Context-Compressed` response header.
 
 ### POST /ask/{job_id}/stream
 
@@ -107,6 +112,13 @@ Request:
     curl -N -X POST http://localhost:8000/ask/<job_id>/stream \
       -H "Content-Type: application/json" \
       -d '{"question":"Summarize the risks discussed."}'
+
+### DELETE /jobs/{job_id}/index
+
+Drop the job's in-memory embeddings (the UI calls this when you remove a job from the
+list or close the tab). The transcript is kept; the next question rebuilds the index.
+
+    curl -X DELETE http://localhost:8000/jobs/<job_id>/index
 
 ## Design notes
 
@@ -119,13 +131,23 @@ Request:
   metadata, so RAG answers can cite [mm:ss].
 - **Conversation history is client-held.** With `history`, a follow-up is first
   rewritten into a standalone question (one extra small LLM call) so retrieval
-  matches the right chunks. The last `max_history_turns` messages (default 6) then go
-  into the answer prompt. A first question skips the rewrite.
+  matches the right chunks; the history then goes into the answer prompt. A first
+  question skips the rewrite.
+- **Context compression** kicks in only when a Q&A prompt (system + history + context
+  + question) would exceed the model's window minus `LLM_MAX_OUTPUT_TOKENS`. In order,
+  until it fits: older turns are summarized by the LLM, keeping the last
+  `HISTORY_RECENT_TURNS` (default 4) verbatim (summaries are cached in memory, so a
+  conversation isn't re-summarized every question); the transcript context is reduced
+  to passages relevant to the question; as a last resort the context is truncated.
+  Summaries apply the same idea: map-reduce, re-summarizing partials until they fit.
 - **Embeddings come from Bedrock Titan V2** (`EMBED_MODEL`, `EMBED_DIMENSIONS`: 1024 by
-  default, or 512/256). Each job records the embedding model its index was built with;
-  if that doesn't match the current one (e.g. jobs indexed earlier with Ollama), Q&A
-  sends the full transcript instead. If indexing fails, the transcript is kept and Q&A
-  uses the same fallback.
+  default, or 512/256) and are **held in memory only, per session** — no vector DB,
+  nothing on disk. A job's index is dropped when the user removes the job or closes the
+  tab (`DELETE /jobs/{id}/index`), after `INDEX_IDLE_MINUTES` unused (default 60, for
+  clients that vanish), or when the server stops. Asking about a job without an index
+  rebuilds it from the stored segments, so Q&A keeps working after a clear or restart.
+  If indexing fails after transcription, the job still completes and the index is
+  retried on the first question.
 - **Summary length budget follows the Bedrock model's context window**, looked up
   from `LLM_MODEL` (Nova Micro: 128K tokens) or set with `LLM_CONTEXT_TOKENS`. Transcripts
   up to 60% of the window are summarized in one call; longer ones use map-reduce. With
@@ -133,6 +155,7 @@ Request:
 
 ## Scaling past v1
 
-The in-memory `JobStore` + `BackgroundTasks` are single-process. For multiple
-workers, retries, or persistence across restarts, move `_process` to an
-arq/Celery worker backed by Redis and store jobs + vector indexes externally.
+`BackgroundTasks` and the in-memory embeddings are single-process. With several
+workers, each holds its own indexes (a request hitting another worker just rebuilds
+one). For retries or horizontal scale, move `_process` to an arq/Celery worker backed
+by Redis and keep jobs in a shared database.

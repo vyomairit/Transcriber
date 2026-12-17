@@ -52,4 +52,8 @@ class AskResponse(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     # The query actually used for retrieval (a follow-up rewritten as a standalone question).
     search_query: Optional[str] = None
+    # Compression applied to fit the model's context window, in order:
+    # "history" (older turns summarized), "context" (transcript reduced to relevant
+    # passages), "truncated" (context cut as a last resort). Empty when nothing was needed.
+    compressed: list[Literal["history", "context", "truncated"]] = Field(default_factory=list)
     

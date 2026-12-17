@@ -34,12 +34,17 @@ class Settings(BaseSettings):
     chunk_overlap_chars: int = 150
     retriever_top_k: int = 4
 
-    max_history_turns: int = 6          # most recent chat messages sent to the LLM
-    max_history_chars_per_turn: int = 2000
+    # Drop a job's in-memory embeddings after this long unused (0 = only on clear/shutdown).
+    index_idle_minutes: int = 60
+
+    # Reply length cap; also reserved out of the context window when budgeting prompts.
+    llm_max_output_tokens: int = 4096
+    # When a prompt exceeds the window, older chat turns are summarized and this many of the
+    # most recent messages stay verbatim (see src/context.py).
+    history_recent_turns: int = 4
     
     upload_dir: str = "./tmp/uploads"
     
-    chroma_dir: str = "./tmp/chroma"
     db_path: str = "./tmp/jobs.db"
 
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]

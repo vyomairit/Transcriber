@@ -22,6 +22,7 @@ def bedrock_llm(settings: Settings) -> ChatBedrockConverse:
     return ChatBedrockConverse(
         model=settings.llm_model,
         temperature=settings.temperature,
+        max_tokens=settings.llm_max_output_tokens,
         **aws_client_kwargs(settings),
     )
 
@@ -54,3 +55,17 @@ def context_window(settings: Settings) -> int:
         if key in model:
             return tokens
     return _DEFAULT_CONTEXT_WINDOW
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough token count (~4 characters per token); good enough for budgeting."""
+    return len(text) // 4 + 1
+
+
+# Room kept for the prompt template, role markers and estimate error.
+_PROMPT_SLACK_TOKENS = 1_000
+
+
+def prompt_budget(settings: Settings) -> int:
+    """Tokens a single prompt may use: the window minus the reply and some slack."""
+    return max(2_000, context_window(settings) - settings.llm_max_output_tokens - _PROMPT_SLACK_TOKENS)

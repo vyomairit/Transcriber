@@ -1,9 +1,13 @@
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from dataclasses import dataclass, field
+
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+
 from .config import Settings
-from .llm import bedrock_llm
+from .context import (
+    HISTORY, compress_context, compress_history, estimate_messages, render_history, to_messages,
+)
+from .llm import bedrock_llm, estimate_tokens, prompt_budget
 from .schemas import ChatTurn, Citation
-from .embed import load_index
 
 _SYS = (
     "Answer the question using ONLY the transcript context provided. "
@@ -19,56 +23,55 @@ _CONDENSE_SYS = (
     "If it is already standalone, return it unchanged. Return only the question."
 )
 
+# Share of the prompt budget the conversation history may take before the transcript
+# context is even known; beyond it, older turns are summarized up front.
+_HISTORY_SHARE = 0.5
+
+
+@dataclass
+class PreparedAsk:
+    chain: object
+    inputs: dict
+    citations: list[Citation]
+    mode: str
+    search_query: str | None = None
+    compressed: list[str] = field(default_factory=list)
+
 
 def _ts(seconds: float):
     m, s = divmod(int(seconds), 60)
     return f"{m:02d}:{s:02d}"
 
 
-def _recent(history: list[ChatTurn] | None, settings: Settings) -> list[ChatTurn]:
-    turns = [t for t in (history or []) if t.content.strip()]
-    return turns[-settings.max_history_turns:] if settings.max_history_turns > 0 else []
-
-
-def _to_messages(turns: list[ChatTurn], settings: Settings) -> list[BaseMessage]:
-    # Real message objects (not ("human", text) tuples) so braces in old answers
-    # aren't parsed as prompt-template variables.
-    cap = settings.max_history_chars_per_turn
-    return [
-        (HumanMessage if t.role == "user" else AIMessage)(content=t.content[:cap])
-        for t in turns
-    ]
-
-
-def _standalone_question(question: str, turns: list[ChatTurn], llm, settings: Settings) -> str:
+def _standalone_question(question: str, history, llm) -> str:
     """Turn a follow-up like "who owns it?" into a query that retrieval can actually match."""
-    cap = settings.max_history_chars_per_turn
-    chat = "\n".join(f"{t.role.upper()}: {t.content[:cap]}" for t in turns)
     prompt = ChatPromptTemplate.from_messages([
         ("system", _CONDENSE_SYS),
         ("human", "Conversation:\n{chat}\n\nFollow-up question: {q}"),
     ])
-    rewritten = (prompt | llm).invoke({"chat": chat, "q": question}).text.strip()
+    rewritten = (prompt | llm).invoke({"chat": render_history(history), "q": question}).text.strip()
     return rewritten or question
 
 
-def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | None = None):
-    """Returns (chain, inputs, citations, mode, search_query)."""
+def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | None, indexes) -> PreparedAsk:
     llm = bedrock_llm(settings)
-    k = settings.retriever_top_k
-    turns = _recent(history, settings)
+    budget = prompt_budget(settings)
+    turns = [t for t in (history or []) if t.content.strip()]
+    messages = to_messages(turns)
+    compressed: list[str] = []
+
+    # 1. History so long it would crowd out the transcript: summarize older turns now,
+    #    so the standalone-question rewrite below also gets a prompt that fits.
+    fixed = estimate_tokens(_SYS) + estimate_tokens(question)
+    if turns and estimate_messages(messages) > budget * _HISTORY_SHARE - fixed:
+        messages = compress_history(turns, llm, settings, int(budget * _HISTORY_SHARE) - fixed)
+        compressed.append(HISTORY)
+
+    # 2. Context: retrieved chunks from this session's in-memory index, or the full transcript.
     search_query = None
-
-    # An index built with a different embedding model (e.g. the old Ollama one) can't be
-    # queried with the current one; those jobs use the full transcript instead.
-    use_index = getattr(job, "has_index", False) and getattr(job, "embed_model", None) == settings.embed_model
-
-    if use_index:
-        # Retrieval sees only the query string, so follow-ups must be made standalone first.
-        search_query = _standalone_question(question, turns, llm, settings) if turns else question
-        # ponytail: reconnects Chroma from disk per ask; cache by job_id if latency matters
-        vectorstore = load_index(job.job_id, settings)
-        docs = vectorstore.similarity_search(search_query, k=k)
+    if settings.enable_rag and job.segments:
+        search_query = _standalone_question(question, messages, llm) if messages else question
+        docs = indexes.get_or_build(job).similarity_search(search_query, k=settings.retriever_top_k)
         context = "\n\n".join(
             f"[{_ts(d.metadata['start'])}-{_ts(d.metadata['end'])}] {d.page_content}" for d in docs
         )
@@ -82,10 +85,25 @@ def prepare(question: str, job, settings: Settings, history: list[ChatTurn] | No
         citations = []
         mode = "stuffed"
 
+    # 3. Whole prompt over the limit: compress history first (if not done yet), then context.
+    def total():
+        return fixed + estimate_messages(messages) + estimate_tokens(context)
+
+    if total() > budget and HISTORY not in compressed and len(turns) > settings.history_recent_turns:
+        messages = compress_history(turns, llm, settings, int(budget * _HISTORY_SHARE) - fixed)
+        compressed.append(HISTORY)
+    if total() > budget:
+        room = budget - fixed - estimate_messages(messages)
+        context, steps = compress_context(context, search_query or question, llm, settings, max(room, 500))
+        compressed += steps
+
     prompt = ChatPromptTemplate.from_messages([
         ("system", _SYS),
         MessagesPlaceholder("history"),
         ("human", "Context:\n{context}\n\nQuestion: {q}"),
     ])
-    inputs = {"context": context, "q": question, "history": _to_messages(turns, settings)}
-    return (prompt | llm), inputs, citations, mode, search_query
+    return PreparedAsk(
+        chain=prompt | llm,
+        inputs={"context": context, "q": question, "history": messages},
+        citations=citations, mode=mode, search_query=search_query, compressed=compressed,
+    )
