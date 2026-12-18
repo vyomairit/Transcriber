@@ -1,27 +1,25 @@
-from langchain_chroma import Chroma
+from langchain_aws import BedrockEmbeddings
 from langchain_core.documents import Document
-from langchain_ollama import OllamaEmbeddings
+from langchain_core.vectorstores import InMemoryVectorStore
 
 from .config import Settings
 from .schemas import Segment
+from .llm import aws_client_kwargs
 
-def _embeddings(settings: Settings) -> OllamaEmbeddings:
-    return OllamaEmbeddings(model=settings.embed_model, base_url=settings.ollama_base_url)
+def bedrock_embeddings(settings: Settings) -> BedrockEmbeddings:
+    return BedrockEmbeddings(
+        model_id=settings.embed_model,
+        dimensions=settings.embed_dimensions,
+        normalize=True,
+        **aws_client_kwargs(settings),
+    )
 
-def build_index(segments: list[Segment], settings: Settings, collection_name: str) -> Chroma:
+def build_index(segments: list[Segment], settings: Settings) -> InMemoryVectorStore:
     docs = _segment_chunks(segments, settings)
-    return Chroma.from_documents(
-        docs, _embeddings(settings),
-        collection_name=collection_name,
-        persist_directory=settings.chroma_dir,
+    return InMemoryVectorStore.from_documents(
+        docs, bedrock_embeddings(settings)
     )
 
-def load_index(collection_name: str, settings: Settings) -> Chroma:
-    return Chroma(
-        collection_name=collection_name,
-        embedding_function=_embeddings(settings),
-        persist_directory=settings.chroma_dir,
-    )
 
 def _segment_chunks(segments: list[Segment], settings: Settings) -> list[Document]:
     docs: list[Document] = []
