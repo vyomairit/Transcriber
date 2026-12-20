@@ -1,19 +1,16 @@
 # Audio -> Insight
 
-Upload audio (<= 40 min) -> faster-whisper transcript -> AWS Bedrock (Nova Micro)
+Upload audio (<= 60 min) -> faster-whisper transcript -> AWS Bedrock (Nova Micro)
 summaries and RAG-based Q&A over in-memory, per-session embeddings from Bedrock Titan
 Text Embeddings V2 (`amazon.titan-embed-text-v2:0`), with live RAGAS scores for every
 answer. Transcription runs locally; every model call goes to AWS Bedrock.
 
 ![End-to-end flow: upload, background transcription and indexing, summaries, Q&A with context compression, live evaluation](docs/flow.png)
 
-<sub>Source: [`docs/flow.html`](docs/flow.html). Regenerate with
-`node docs/render-flow.mjs` (needs Playwright with Chromium).</sub>
-
 ## How it works
 
 1. **Upload.** The browser posts the file to `POST /transcribe`. The server streams it
-   to a temp file, rejects anything over 40 MB or 40 minutes (the length is read from
+   to a temp file, rejects anything over 100 MB or 60 minutes (the length is read from
    container metadata, so this takes milliseconds), and only then creates a job
    (`queued`) and returns its `job_id`.
 2. **Transcribe and index** (background task). faster-whisper, loaded once at startup,
@@ -49,7 +46,8 @@ with development defaults and no secrets; load it with `--env-file`:
     uv run uvicorn main:app --reload --port 8000 --env-file .env.dev
 
 AWS credentials are taken from boto3's default chain (environment, `~/.aws`, SSO, IAM
-role). To keep keys with the project instead, copy `.env.dev` to `.env` (git-ignored),
+role, or an `aws login` session; `botocore[crt]` is included for that). If calls fail
+with `LoginRefreshRequired`, run `aws login` again. To keep keys with the project instead, copy `.env.dev` to `.env` (git-ignored),
 fill in `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and optionally `AWS_SESSION_TOKEN`,
 and start uvicorn without `--env-file`; `.env` is read automatically.
 
@@ -71,6 +69,7 @@ the API directly (then add the UI origin to `CORS_ORIGINS`).
     main.py                 FastAPI app: lifespan, endpoints, background _process()
     src/
       config.py             Settings (env / .env)
+      logging_setup.py      Daily log files in logs/
       transcription.py      faster-whisper wrapper + probe_duration()
       jobs.py               SQLite job store
       embed.py              Titan V2 embeddings, segment chunking, build_index()
@@ -82,7 +81,8 @@ the API directly (then add the UI origin to `CORS_ORIGINS`).
       evaluation.py         RAGAS adapters for Bedrock, AskRecordStore, evaluate_stream()
       schemas.py            Request / response models
     frontend/               React + TypeScript UI
-    docs/                   Flowchart: flow.html (source), render-flow.mjs, flow.png
+    docs/                   flow.png (flowchart); ui-*.png (UI screenshots)
+    logs/                   One log file per day, YYYY-MM-DD.log (git-ignored)
 
 ## Configuration
 
@@ -100,11 +100,11 @@ All settings come from environment variables or `.env` (names are case-insensiti
 | `TEMPERATURE` | `0.2` | Answer and summary temperature |
 | `WHISPER_MODEL_SIZE` | `base` | faster-whisper model |
 | `WHISPER_DEVICE` / `WHISPER_COMPUTE_TYPE` | `cpu` / `int8` | Whisper runtime |
-| `MAX_AUDIO_SECONDS` / `MAX_UPLOAD_MB` | `2400` / `40` | Upload limits |
+| `MAX_AUDIO_SECONDS` / `MAX_UPLOAD_MB` | `3600` / `100` | Upload limits |
 | `ENABLE_RAG` | `true` | `false` sends the whole transcript instead of retrieving |
 | `CHUNK_TARGET_CHARS` / `CHUNK_OVERLAP_CHARS` | `1200` / `150` | Chunking |
 | `RETRIEVER_TOP_K` | `4` | Passages retrieved per question |
-| `HISTORY_RECENT_TURNS` | `4` | Turns kept verbatim when history is compressed |
+| `HISTORY_RECENT_TURNS` | `10` (`4` in `.env.dev`) | Turns kept verbatim when history is compressed |
 | `INDEX_IDLE_MINUTES` | `60` | Drop unused indexes after this (0 = never) |
 | `ENABLE_EVALUATION` | `true` | Keep ask records and serve `/evaluations` |
 | `EVAL_LLM_MODEL` | `LLM_MODEL` | RAGAS judge model |
@@ -112,6 +112,7 @@ All settings come from environment variables or `.env` (names are case-insensiti
 | `EVAL_ANSWER_RELEVANCY_STRICTNESS` | `3` | Questions generated for answer relevancy |
 | `CORS_ORIGINS` | Vite dev origins | Allowed browser origins (JSON list) |
 | `UPLOAD_DIR` / `DB_PATH` | `./tmp/uploads` / `./tmp/jobs.db` | Local storage |
+| `LOG_DIR` / `LOG_LEVEL` | `logs` / `INFO` | Daily log files (`YYYY-MM-DD.log`) and level |
 
 ## API
 
@@ -232,10 +233,13 @@ rebuilds the index.
 
 ## Design notes
 
-- **40-min cap** is checked from container metadata (`probe_duration`) *before*
+- **60-min cap** is checked from container metadata (`probe_duration`) *before*
   any transcription runs, so a 3-hour file is rejected in milliseconds. Rejected
   uploads leave no job and no file behind, and filenames are reduced to their basename.
 - **Whisper model loads once** at startup (lifespan), never per request.
+- **Logs go to one file per day** (`logs/YYYY-MM-DD.log`), switching at midnight. App,
+  uvicorn error and access logs share the file, so a 500's traceback sits next to the
+  request that caused it.
 - **Blocking work stays off the event loop**: transcription runs in a
   background thread; upload writes, summarize and ask run in the threadpool.
 - **Chunking follows Whisper segment boundaries** and keeps timestamps as
@@ -262,7 +266,7 @@ rebuilds the index.
 - **Summary length budget follows the Bedrock model's context window**, looked up
   from `LLM_MODEL` (Nova Micro: 128K tokens) or set with `LLM_CONTEXT_TOKENS`. Transcripts
   up to 60% of the window are summarized in one call; longer ones use map-reduce. With
-  Nova Micro, every transcript within the 40-minute cap fits in a single call.
+  Nova Micro, every transcript within the 60-minute cap fits in a single call.
 - **Live evaluation uses RAGAS 0.4 metric collections, judged by Bedrock.** Small adapters
   (`src/evaluation.py`) implement RAGAS's LLM and embedding interfaces on the app's
   Bedrock clients (Nova via tool-use structured output at temperature 0, Titan
