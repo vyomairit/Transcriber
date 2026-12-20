@@ -11,14 +11,17 @@ class Settings(BaseSettings):
         extra="ignore",
     )
     
+    log_dir: str = "logs"
+    log_level: str = "INFO"
+
     whisper_model_size: str = "base"
     whisper_device: str = "cpu"
     whisper_compute_type: str = "int8"
     whisper_beam_size: int = 5
     vad_filter: bool = True
     
-    max_audio_seconds: int = 40*60
-    max_upload_mb: int = 40
+    max_audio_seconds: int = 60*60
+    max_upload_mb: int = 100
     
     llm_model: str = "us.amazon.nova-micro-v1:0"
     region_name: str = Field("us-east-1", validation_alias=AliasChoices("region_name", "AWS_DEFAULT_REGION"))

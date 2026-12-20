@@ -132,7 +132,7 @@ function BackendBadge({ up }: { up: boolean | null }) {
 
 function EmptyState() {
   const steps: [string, string][] = [
-    ["Upload", "Drop an audio file up to 40 minutes."],
+    ["Upload", "Drop an audio file up to 60 minutes."],
     ["Transcribe", "faster-whisper turns speech into timestamped text."],
     ["Summarize", "Get bullets, a paragraph, or action items."],
     ["Ask", "Chat with the transcript; answers cite [mm:ss]."],

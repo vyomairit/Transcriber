@@ -58,7 +58,7 @@ export default function UploadPanel({ onUploaded, disabled }: UploadPanelProps) 
         <span className="mt-2 text-sm font-medium">
           {busy ? "Uploading…" : "Drop audio here or click to browse"}
         </span>
-        <span className="mt-1 text-xs text-slate-500">MP3, WAV, M4A, OGG… · max 40 MB · max 40 min</span>
+        <span className="mt-1 text-xs text-slate-500">MP3, WAV, M4A, OGG… · max 100 MB · max 60 min</span>
       </button>
       <input ref={input} type="file" accept={ACCEPT} className="hidden" onChange={(e) => handle(e.target.files?.[0])} />
 

@@ -17,6 +17,9 @@ from src.transcription import Transcriber
 from src.index_store import SessionIndexStore
 from src.evaluation import AskRecord, AskRecordStore, evaluate_stream
 from src.summarize import summarize
+from src.logging_setup import setup_logging
+
+setup_logging(get_settings().log_dir, get_settings().log_level)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

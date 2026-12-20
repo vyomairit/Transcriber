@@ -22,20 +22,20 @@ class SessionIndexStore:
     def __init__(self, settings: Settings):
         self._settings = settings
         self._lock = threading.Lock()
-        self._entried: dict[str, _Entry] = {}
+        self._entries: dict[str, _Entry] = {}
         
         #one lock per job 
         self._build_locks: dict[str, threading.Lock] = {}
         
     def build(self, job_id: str, segments) -> InMemoryVectorStore:
-        with self._job_locks(job_id):
+        with self._job_lock(job_id):
             return self._build_locked(job_id, segments)
         
     def get_or_build(self, job) -> InMemoryVectorStore:
         self._evict_idle()
-        with self._job_locks(job.job_id):
+        with self._job_lock(job.job_id):
             with self._lock:
-                entry = self._entried.get(job.job_id)
+                entry = self._entries.get(job.job_id)
                 if entry:
                     entry.last_access = time.monotonic()
                     return entry.store
@@ -45,7 +45,7 @@ class SessionIndexStore:
     def drop(self, job_id: str):
         with self._lock:
             self._build_locks.pop(job_id, None)
-            return self._entried.pop(job_id, None) is not None
+            return self._entries.pop(job_id, None) is not None
         
     def clear(self):
         with self._lock:
@@ -73,6 +73,6 @@ class SessionIndexStore:
             return
         cutoff = time.monotonic() - ttl
         with self._lock:
-            for job_id in [j for j, e in self._entries.items() if e.last_used < cutoff]:
+            for job_id in [j for j, e in self._entries.items() if e.last_access < cutoff]:
                 del self._entries[job_id]
                 logger.info("Dropped idle in-memory index for job %s", job_id)
