@@ -30,7 +30,7 @@ def summarize(text:str, style:str, instructions: str|None, settings: Settings):
             ("human", "{hint}{extra}\n\nTranscript:\n{text}"),
         ])
         out = (prompt | llm).invoke({"hint": hint, "extra": extra, "text": text})
-        return out.content, "single_shot"
+        return out.text, "single_shot"
     return _map_reduce(text, hint, extra, llm, settings), "map_reduce"
 
 def _map_reduce(text: str, hint: str, extra:str, llm: ChatBedrockConverse, settings: Settings):
